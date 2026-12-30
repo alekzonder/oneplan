@@ -121,7 +121,8 @@ func (w *Workspace) batch(only string) (map[string]Task, bool) {
 		}
 		if changes["parent"] != nil {
 			changes["parent"] = t["parent"]
-			graph[k]["parent"] = t["parent"]
+			// Retain the old parent until all intermediate edges have been checked.
+			graph[k]["depends_on"] = edges(nil, []string{text(t["parent"])}, list(graph[k]["depends_on"]))
 		}
 		if changes["depends_on"] != nil {
 			changes["depends_on"] = t["depends_on"]
@@ -216,10 +217,25 @@ func (w *Workspace) Publish(c Caller, path string) error {
 	}
 	return w.bind(c, path, res.Key, req.Changes)
 }
+func (w *Workspace) NotCreated(path string) error {
+	key, pending := w.Pending[path]
+	if !pending || key != "" || w.Docs[path] == nil || text(w.Docs[path].Task["key"]) != "" {
+		return fmt.Errorf("expected a pending draft without a confirmed key")
+	}
+	delete(w.Pending, path)
+	return w.persist()
+}
+
 func (w *Workspace) bind(c Caller, path, k string, created Task) error {
 	d := w.Docs[path]
+	if linked := w.Docs[k]; linked != nil {
+		if linked.Path != path {
+			return fmt.Errorf("key already linked to %s", linked.Path)
+		}
+		d = linked
+	}
 	key, ok := w.Pending[path]
-	if !ok || d == nil || k == "" || (key != "" && key != k) || (w.Docs[k] != nil && w.Docs[k] != d) {
+	if !ok || d == nil || k == "" || (key != "" && key != k) {
 		return fmt.Errorf("invalid recovery for %s", path)
 	}
 	r, err := get(c, k)
@@ -235,13 +251,9 @@ func (w *Workspace) bind(c Caller, path, k string, created Task) error {
 	}
 	delete(w.Docs, path)
 	w.Docs[k] = d
-	delete(w.Pending, path)
 	w.Entries[k] = &Entry{Path: path, Base: maps.Clone(created)}
 	if created == nil {
 		w.Entries[k].Base = Task{}
-	}
-	if err = w.persist(); err != nil {
-		return err
 	}
 	if w.Records == nil {
 		w.Records = map[string]Record{}
@@ -259,12 +271,16 @@ func (w *Workspace) bind(c Caller, path, k string, created Task) error {
 			}
 		}
 	}
+	delete(w.Pending, path)
 	w.Log = append(w.Log, "published "+k)
 	if err = w.persist(); err != nil {
 		return err
 	}
 	if err = w.cache(); err != nil {
 		return err
+	}
+	if created == nil {
+		return nil
 	}
 	return w.Push(c, k)
 }

@@ -167,3 +167,98 @@ func TestConcurrentLinks(t *testing.T) {
 		t.Fatal(w.Docs["A"].Task)
 	}
 }
+
+func TestDependencyWithoutCache(t *testing.T) {
+	w, f := setup(t)
+	f.records["A"].Task["depends_on"] = []string{"B"}
+	if err := w.Pull(f); err != nil {
+		t.Fatal(err)
+	}
+	delete(w.Docs["A"].Task, "depends_on")
+	w.Records = nil
+	if err := w.Dep("add", "A", "C"); err != nil {
+		t.Fatal(err)
+	}
+	if !equal(w.Docs["A"].Task["depends_on"], []string{"B", "C"}) {
+		t.Fatal(w.Docs["A"].Task)
+	}
+	delete(w.Docs["A"].Task, "depends_on")
+	delete(w.Entries, "A")
+	if w.Dep("add", "A", "C") == nil {
+		t.Fatal("guessed blockers")
+	}
+}
+
+func TestIntermediateParentCycle(t *testing.T) {
+	w, f := setup(t)
+	w.Fields["parent"] = "bidirectional"
+	f.records["B"].Task["parent"] = "A"
+	if err := w.Pull(f); err != nil {
+		t.Fatal(err)
+	}
+	w.Docs["A"].Task["parent"] = "B"
+	w.Docs["B"].Task["parent"] = "C"
+	if err := w.Push(f, ""); err != nil || f.writes != 0 || len(w.Problems) == 0 {
+		t.Fatal(err, f.writes, w.Problems)
+	}
+}
+
+func TestClearOptionalFields(t *testing.T) {
+	w, f := setup(t)
+	w.Fields["parent"] = "bidirectional"
+	f.records["A"].Task["parent"] = "B"
+	f.records["A"].Task["importance"] = 91
+	if err := w.Pull(f); err != nil {
+		t.Fatal(err)
+	}
+	d := w.Docs["A"]
+	delete(d.Task, "parent")
+	delete(d.Task, "importance")
+	if len(w.changes("A")) != 0 {
+		t.Fatal("omission requested changes")
+	}
+	if err := w.Pull(f); err != nil || d.Task["parent"] != "B" || d.Task["importance"] != 91 {
+		t.Fatal(err, d.Task)
+	}
+	d.Task["importance"] = nil
+	if err := w.Edit("update", "A", Task{"parent": ""}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Pull(f); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Push(f, ""); err != nil || len(w.Problems) != 0 || f.records["A"].Task["parent"] != nil || f.records["A"].Task["importance"] != nil {
+		t.Fatal(err, w.Problems, f.records["A"])
+	}
+}
+
+func TestRecovery(t *testing.T) {
+	w, f := setup(t)
+	path := "tasks/demo.md"
+	if err := w.Edit("create", "Demo", Task{}); err != nil {
+		t.Fatal(err)
+	}
+	f.timeout = true
+	if err := w.scan(); err != nil {
+		t.Fatal(err)
+	}
+	if w.Publish(f, path) == nil {
+		t.Fatal("expected timeout")
+	}
+	if err := w.NotCreated(path); err != nil || len(w.Pending) != 0 {
+		t.Fatal(err, w.Pending)
+	}
+	w.Pending[path] = "NEW-1"
+	if w.NotCreated(path) == nil {
+		t.Fatal("forgot known key")
+	}
+	d := w.Docs[path]
+	d.Task["key"] = "NEW-1"
+	d.Task["importance"] = 90
+	delete(w.Docs, path)
+	w.Docs["NEW-1"] = d
+	f.records["NEW-1"] = Record{Task: Task{"key": "NEW-1", "title": "Demo"}}
+	if err := w.bind(f, path, "NEW-1", nil); err != nil || f.writes != 1 || len(w.Pending) != 0 {
+		t.Fatal(err, f.writes, w.Pending)
+	}
+}
