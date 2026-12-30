@@ -25,7 +25,7 @@ type options struct {
 	depth, limit                     int
 }
 
-func Commands(load func() (View, error), jsonOutput *bool) []*cobra.Command {
+func Commands(load func(name string) (View, error), jsonOutput *bool) []*cobra.Command {
 	var opts options
 	command := func(use, short string) *cobra.Command {
 		c := &cobra.Command{Use: use, Short: short, Args: cobra.NoArgs}
@@ -36,7 +36,7 @@ func Commands(load func() (View, error), jsonOutput *bool) []*cobra.Command {
 			c.Args = cobra.MaximumNArgs(1)
 		}
 		c.RunE = func(cmd *cobra.Command, args []string) error {
-			v, err := load()
+			v, err := load(cmd.Name())
 			if err != nil {
 				return err
 			}
