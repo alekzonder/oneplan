@@ -21,7 +21,7 @@ Not ready
 
 The tests are specified and waiting for the implementation. Running
 `oneplan done n5uy` archives the implementation and brings the tests into
-the queue. The position in `explain` follows the hierarchy from the root, with 1 first.
+the queue. The position in `explain` follows the path from the root, with 1 first.
 
 ## How it works
 
@@ -38,8 +38,8 @@ the queue. The position in `explain` follows the hierarchy from the root, with 1
   and blockers, including blockers inherited from parents. It ranks the
   remaining tasks by `importance` from the root down. `oneplan graph` shows
   which branches can run in parallel.
-- **Changes travel both ways.** `oneplan sync` pulls and then pushes changes
-  to published tasks. If you edit the description while a teammate changes
+- **Changes travel both ways.** `oneplan sync` pulls, shows a preview
+  and asks before sending changes in a terminal. If you edit the description while a teammate changes
   the title, both changes survive. If you both rewrite the description,
   Oneplan flags the conflict and continues with independent tasks.
 - **Oneplan plans, modules synchronize.** Each workspace uses one module.
@@ -49,7 +49,7 @@ the queue. The position in `explain` follows the hierarchy from the root, with 1
 
 ## Quick start
 
-**Version 0.3.0 requires a new workspace.** Leave older plans in place
+**Version 0.4.0 requires a new workspace.** Leave older plans in place
 and start in a fresh directory. There is no migration.
 
 On Linux or macOS (amd64 or arm64), install the latest
@@ -108,8 +108,24 @@ New imports start with `planning_status: unknown`. Your assessment stays
 local. When you want to create a Tracker issue from the draft, run
 `oneplan publish <id>`.
 
-**`oneplan sync` writes to Tracker.** To review changes first, run
-`oneplan pull`, then `oneplan diff`, then `oneplan push`.
+## Work on a project
+
+```sh
+oneplan ready --project 42 --limit 5
+oneplan explain SHOP-42 --project 42
+oneplan project list SHOP-42
+oneplan project add SHOP-42 42
+oneplan diff SHOP-42
+oneplan push SHOP-42
+```
+
+Project queues use confirmed membership and dependencies plus your local
+planning status. Run `oneplan ready --all` for the local queue including drafts.
+
+In a terminal `oneplan sync` asks before sending. With redirected input,
+output or `--json`, it pulls and previews only. **`oneplan sync --yes` and
+`oneplan push` send current changes without asking.** Both accept a list of
+task IDs or keys, or `--tree SHOP-42`. Each invocation builds a fresh preview.
 
 ## Documentation
 

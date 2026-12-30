@@ -4,7 +4,7 @@ title: Workspace and recovery
 
 ## Start a plan
 
-Run `oneplan init` in a new empty directory. Version 0.3.0 has no
+Run `oneplan init` in a new empty directory. Version 0.4.0 has no
 migration from older plans. Leave those workspaces in place. Commands
 search upward for the nearest regular `oneplan.yaml`, so you can work
 from any task directory. Repeating initialization preserves your settings.
@@ -14,6 +14,7 @@ from any task directory. Repeating initialization preserves your settings.
 | `oneplan.yaml` | One module name and its parameters, including selection queries |
 | `projects/` | Project directories and their descendants |
 | `tasks/` | Standalone tasks and their descendants |
+| `unresolved/` | Active branches under unavailable parent keys |
 | `ideas/` | Free-form notes outside the task list |
 | `completed/` | Finished and cancelled work by year |
 | `.oneplan/state/` | Agreed values, file bindings, pending publication and reordering |
@@ -82,6 +83,12 @@ Use `parent` for hierarchy and `depends_on` for blockers. Each link
 accepts an ID or a key. Changing a filename alone cannot change a parent.
 A parent known only to the snapshot can leave a branch under `tasks/`
 with a warning until its document is available.
+
+If Tracker explicitly returns 403 or 404 for a parent, Oneplan keeps
+the link and places active children under `unresolved/<key>/`. The branch
+returns when access is restored. An inaccessible blocker leaves the path
+unchanged. Both block dependent work. Inspect `oneplan check` or
+`oneplan explain <id>`. An unknown local ID remains a validation error.
 
 Use `--slug` on create or update to give the path a short English name.
 Otherwise Oneplan derives it from the title, using hyphens and

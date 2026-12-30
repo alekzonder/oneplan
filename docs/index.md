@@ -9,7 +9,7 @@ The CLI runs on demand and works offline between synchronizations.
 ## First workspace
 
 [Install Oneplan](/installation) and run `oneplan init` in a new, empty
-directory. Version 0.3.0 has a new [workspace format](/workspace) with
+directory. Version 0.4.0 has a new [workspace format](/workspace) with
 no migration. Keep existing plans separate.
 
 Open the directory in your editor. Run
@@ -29,7 +29,7 @@ oneplan blocked
 
 Inspect the [plan](/planning), edit the [task files](/workspace) and run
 `oneplan diff`. When you want to exchange changes to published tasks, run
-`oneplan sync`. See [synchronization](/sync) for conflict handling.
+`oneplan sync` in a terminal and confirm the preview. See [synchronization](/sync) for conflict handling.
 
 A draft has no remote key. Publish each draft separately with
 `oneplan publish <id>` when its content and links are ready to share.
