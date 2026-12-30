@@ -71,18 +71,18 @@ func (f *fakeClient) addRelease(repo, tag string, prerelease bool, files map[str
 func standard() *fakeClient {
 	f := &fakeClient{}
 	f.addRelease("o/r", "v1.0.0", false, map[string]string{
-		"oneplan-file_linux_amd64": script("file", "1.0.0", 2),
-		"oneplan-http_linux_amd64": script("http", "1.0.0", 2),
+		"oneplan-file_linux_amd64": script("file", "1.0.0", 3),
+		"oneplan-http_linux_amd64": script("http", "1.0.0", 3),
 		"oneplan-file_linux_arm64": "other platform",
 		"oneplan_linux_amd64":      "#!/bin/sh\necho oneplan 1.0.0\n",
 	}, true)
 	f.addRelease("o/r", "v1.1.0", false, map[string]string{
-		"oneplan-file_linux_amd64": script("file", "1.1.0", 2),
-		"oneplan-http_linux_amd64": script("http", "1.1.0", 2),
+		"oneplan-file_linux_amd64": script("file", "1.1.0", 3),
+		"oneplan-http_linux_amd64": script("http", "1.1.0", 3),
 		"oneplan_linux_amd64":      "#!/bin/sh\necho oneplan 1.1.0\n",
 	}, true)
 	f.addRelease("o/r", "v2.0.0-rc1", true, map[string]string{
-		"oneplan-file_linux_amd64": script("file", "2.0.0-rc1", 2),
+		"oneplan-file_linux_amd64": script("file", "2.0.0-rc1", 3),
 	}, true)
 	return f
 }
@@ -148,7 +148,7 @@ func TestInstallPinnedVersion(t *testing.T) {
 
 func TestInstallChecksumMismatch(t *testing.T) {
 	f := &fakeClient{}
-	f.addRelease("o/r", "v1.0.0", false, map[string]string{"oneplan-file_linux_amd64": script("file", "1.0.0", 2)}, false)
+	f.addRelease("o/r", "v1.0.0", false, map[string]string{"oneplan-file_linux_amd64": script("file", "1.0.0", 3)}, false)
 	m := manager(t, f)
 	_, err := m.Install(context.Background(), "o/r", nil)
 	if err == nil || !strings.Contains(err.Error(), "checksum") {
@@ -161,7 +161,7 @@ func TestInstallChecksumMismatch(t *testing.T) {
 
 func TestInstallMissingChecksums(t *testing.T) {
 	f := &fakeClient{releases: map[string][]github.Release{"o/r": {{Tag: "v1.0.0", Assets: []github.Asset{
-		{Name: "oneplan-file_linux_amd64", URL: "u"}}}}}, content: map[string]string{"u": script("file", "1.0.0", 2)}}
+		{Name: "oneplan-file_linux_amd64", URL: "u"}}}}}, content: map[string]string{"u": script("file", "1.0.0", 3)}}
 	m := manager(t, f)
 	if _, err := m.Install(context.Background(), "o/r", nil); err == nil || !strings.Contains(err.Error(), "checksums.txt") {
 		t.Errorf("a release without checksums.txt must be refused, got %v", err)
@@ -192,7 +192,7 @@ func TestInstallIncompatibleProtocol(t *testing.T) {
 
 func TestInstallWrongName(t *testing.T) {
 	f := &fakeClient{}
-	f.addRelease("o/r", "v1.0.0", false, map[string]string{"oneplan-file_linux_amd64": script("impostor", "1.0.0", 2)}, true)
+	f.addRelease("o/r", "v1.0.0", false, map[string]string{"oneplan-file_linux_amd64": script("impostor", "1.0.0", 3)}, true)
 	m := manager(t, f)
 	if _, err := m.Install(context.Background(), "o/r", nil); err == nil || !strings.Contains(err.Error(), "impostor") {
 		t.Errorf("err = %v", err)
@@ -313,7 +313,7 @@ func TestUpdateChecksumMismatchIsAnError(t *testing.T) {
 	if _, err := m.Install(context.Background(), "o/r", []string{"file"}); err != nil {
 		t.Fatal(err)
 	}
-	c.addRelease("o/r", "v1.2.0", false, map[string]string{"oneplan-file_linux_amd64": script("file", "1.2.0", 2)}, false)
+	c.addRelease("o/r", "v1.2.0", false, map[string]string{"oneplan-file_linux_amd64": script("file", "1.2.0", 3)}, false)
 	_, _, err := m.Update(context.Background(), nil)
 	if err == nil || !strings.Contains(err.Error(), "checksum") {
 		t.Errorf("a checksum mismatch during update must fail the command, got %v", err)

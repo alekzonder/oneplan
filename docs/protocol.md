@@ -15,7 +15,7 @@ Run this from the checkout to inspect the bundled provider without a token.
 $ go run ./cmd/oneplan-yandex-tracker describe | jq '{name, protocol, capabilities, order}'
 {
   "name": "yandex-tracker",
-  "protocol": 2,
+  "protocol": 3,
   "capabilities": [
     "pull",
     "get",
@@ -44,7 +44,7 @@ of field names to synchronization rules.
 
 ## Declare ordering support
 
-Protocol 2 separates the remote `importance` value from the local
+Protocol 3 separates the remote `importance` value from the local
 document position. Return the actual remote value in each record.
 Declare the inclusive integer range in `order.min` and `order.max`.
 Set `descending` when larger numbers come first. Set `independent`
@@ -72,15 +72,28 @@ Each request includes expanded `params`. Treat the full `task` as context.
 Reject unsupported changes. Use `version` as an opaque string and `links`
 to identify existing relationships. Return an error if a precondition fails.
 
+## Report project roles
+
+Protocol 3 replaces flat project lists. Use `module.ProjectRoles` to build
+`task.projects` with a positive numeric `primary` or null and a `secondary`
+array of project numbers. Omit the field for unknown membership. For a
+known empty set, use null and an empty array. Include direct memberships
+only. Return each project record under its `project:<number>` key.
+
+Declare `projects` bidirectional only if the module can check and apply
+edits safely. Compare `before.projects` with current membership before
+applying `changes.projects`. Reject unsupported edits during `validate`
+and check again during `push`. Verify the result before reporting success.
+
 ## Preserve snapshot integrity
 
 Each entry in `records` contains a `task` whose `key` matches the map key.
 For a regular task, include a nonempty `version` and `task.title`, a string
 `task.description` and an array for `task.depends_on` when present.
-Set `selected` for direct query matches, `mine` for tasks assigned to
-the current user and `state` for the normalized execution state. Include
-`children` for hierarchy checks and distinguish context records from
-selected tasks. Use `open`, `in_progress`, `closed`, `cancelled` or
+Set `selected` for direct query matches. Visit all children recursively and
+set `descendant` for those reached below a match unless they match directly.
+Leave both flags false on context records. Supply `children` for tree checks
+and set `mine` for tasks assigned to the current user. Use `open`, `in_progress`, `closed`, `cancelled` or
 `unknown` for `state`. Only `closed` confirms successful completion.
 Keep the raw provider status in `task.status`. Supply the UTC completion
 time in `completed_at` as RFC 3339 when available. Supply an empty object for a complete empty selection.

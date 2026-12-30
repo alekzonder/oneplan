@@ -16,7 +16,7 @@ import (
 
 func TestManagedModuleDiscovery(t *testing.T) {
 	asset := "oneplan-demo_" + runtime.GOOS + "_" + runtime.GOARCH
-	const script = "#!/bin/sh\necho '{\"name\":\"demo\",\"protocol\":2,\"fields\":{\"title\":\"pull\"},\"params_schema\":{}}'\n"
+	const script = "#!/bin/sh\necho '{\"name\":\"demo\",\"protocol\":3,\"fields\":{\"title\":\"pull\"},\"params_schema\":{}}'\n"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/repos/owner/repo/releases":

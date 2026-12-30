@@ -24,10 +24,7 @@ type issue struct {
 	Status, Type, Priority, Parent        ref
 	Assignee                              *ref
 	Importance                            *float64
-	Project                               struct {
-		Primary   ref
-		Secondary []ref
-	}
+	Project                               json.RawMessage
 }
 
 func (c *client) search(query string, found map[string]issue) error {
@@ -99,47 +96,126 @@ func (c *client) read(pull bool, keys []string) (res module.Response, err error)
 			keys = append(keys, k)
 		}
 	}
+	return res, c.expand(&res, keys, found, me, states, pull)
+}
+
+func (c *client) expand(res *module.Response, keys []string, found map[string]issue, me ref, states map[string]string, pull bool) error {
+	descendants := map[string]bool{}
 	for len(keys) > 0 {
 		k := keys[0]
 		keys = keys[1:]
-		if k == "" || res.Missing[k] != "" || res.Records[k].Task != nil {
+		if k == "" || res.Missing[k] != "" {
 			continue
 		}
-		rec, e := c.record(k, found[k], me, states)
-		switch {
-		case errors.Is(e, apiError(403)):
-			res.Missing[k] = "forbidden"
-		case errors.Is(e, apiError(404)):
-			res.Missing[k] = "not found"
-		case e == nil:
-			res.Records[k] = rec
+		rec, loaded := res.Records[k]
+		if loaded {
+			if rec.Selected || rec.Descendant || !descendants[k] {
+				continue
+			}
+		} else {
+			var err error
+			rec, err = c.record(k, found[k], me, states)
+			switch {
+			case errors.Is(err, apiError(403)):
+				res.Missing[k] = "forbidden"
+				continue
+			case errors.Is(err, apiError(404)):
+				res.Missing[k] = "not found"
+				continue
+			case err != nil:
+				return fmt.Errorf("%s: %w", k, err)
+			}
 			if pull {
 				keys = append(keys, module.Text(rec.Task["parent"]))
-				keys = append(keys, module.Strings(rec.Task["projects"])...)
 				keys = append(keys, module.Strings(rec.Task["depends_on"])...)
-				if rec.Selected {
-					keys = append(keys, rec.Children...)
+				p, s := module.Projects(rec.Task["projects"])
+				for _, id := range append(s, p) {
+					if id > 0 {
+						keys = append(keys, fmt.Sprintf("project:%d", id))
+					}
 				}
 			}
-		default:
-			return res, fmt.Errorf("%s: %w", k, e)
+		}
+		rec.Descendant = !rec.Selected && descendants[k]
+		res.Records[k] = rec
+		if pull && (rec.Selected || rec.Descendant) {
+			for _, child := range rec.Children {
+				descendants[child] = true
+				keys = append(keys, child)
+			}
 		}
 	}
-	return res, nil
+	return nil
+}
+
+type projectRef struct {
+	ID      any
+	ShortID json.Number
+}
+
+func (p projectRef) number() (int, error) {
+	id := p.ShortID.String()
+	if id == "" {
+		id = module.Text(p.ID)
+	}
+	n, err := strconv.Atoi(id)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("invalid project shortId")
+	}
+	return n, nil
+}
+
+func readProjects(data json.RawMessage) (map[string]any, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, fmt.Errorf("invalid project data")
+	}
+	if len(fields) != 0 && fields["primary"] == nil && fields["secondary"] == nil {
+		return nil, fmt.Errorf("unknown project format")
+	}
+	var primary int
+	if raw := fields["primary"]; raw != nil && string(raw) != "null" {
+		var p projectRef
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, fmt.Errorf("invalid primary project")
+		}
+		var err error
+		primary, err = p.number()
+		if err != nil {
+			return nil, err
+		}
+	}
+	var refs []projectRef
+	if raw := fields["secondary"]; raw != nil && json.Unmarshal(raw, &refs) != nil {
+		return nil, fmt.Errorf("invalid secondary projects")
+	}
+	var secondary []int
+	for _, p := range refs {
+		id, err := p.number()
+		if err != nil {
+			return nil, err
+		}
+		secondary = append(secondary, id)
+	}
+	if primary == 0 && len(secondary) > 0 {
+		return nil, fmt.Errorf("missing primary project")
+	}
+	return module.ProjectRoles(primary, secondary), nil
 }
 
 func (c *client) record(k string, i issue, me ref, states map[string]string) (module.Record, error) {
 	r := module.Record{Selected: i.Key != "", State: "unknown"}
 	if id, ok := strings.CutPrefix(k, "project:"); ok {
 		var p struct {
-			ID, Name   string
+			projectRef
+			Name       string
 			Importance *float64
 			Version    json.Number
 		}
 		if _, err := c.do("GET", "/projects/"+url.PathEscape(id), nil, &p); err != nil {
 			return r, err
 		}
-		if id == "" || p.ID != id {
+		if n, err := p.number(); err != nil || strconv.Itoa(n) != id {
 			return r, fmt.Errorf("unexpected project ID")
 		}
 		r.Task = module.Task{"key": k, "type": "project", "title": p.Name}
@@ -187,13 +263,13 @@ func (c *client) record(k string, i issue, me ref, states map[string]string) (mo
 	if i.Parent.Key != "" {
 		r.Task["parent"] = i.Parent.Key
 	}
-	projects := []string{}
-	for _, p := range append([]ref{i.Project.Primary}, i.Project.Secondary...) {
-		if p.ID != "" {
-			projects = append(projects, "project:"+p.ID)
+	if i.Project != nil {
+		roles, err := readProjects(i.Project)
+		if err != nil {
+			return r, err
 		}
+		r.Task["projects"] = roles
 	}
-	r.Task["projects"] = projects
 	err := c.links(k, &r)
 	return r, err
 }
