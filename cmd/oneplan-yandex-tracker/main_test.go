@@ -104,8 +104,8 @@ func TestWrite(t *testing.T) {
 		w.WriteHeader(409)
 	})
 	req := module.Request{Task: module.Task{"key": "X-1", "planning_status": "ready"}, Changes: module.Task{"title": "new"}, Version: "3"}
-	_, err := c.write(req, true)
-	if err == nil || !strings.Contains(err.Error(), "409") {
+	res, err := c.write(req, true)
+	if err == nil || res.Rejected || !strings.Contains(err.Error(), "409") {
 		t.Fatal(err)
 	}
 	for _, field := range []string{"status", "priority", "assignee", "planning_status", "custom"} {
@@ -308,11 +308,14 @@ func TestProjectWrite(t *testing.T) {
 		name, initial, want, patch string
 		children, blocked          bool
 	}{
-		{"first", "null", `{"primary":{"id":"10"},"secondary":[]}`, `{"project":{"primary":10,"secondary":[]}}`, false, false},
+		{"first", "null", `{"primary":{"id":"10"},"secondary":[]}`, `{"project":{"primary":10}}`, false, false},
 		{"secondary", `{"primary":{"id":"10"},"secondary":[{"id":"20"}]}`, `{"primary":{"id":"10"},"secondary":[{"id":"42"},{"id":"20"}]}`, `{"project":{"secondary":[20,42]}}`, true, false},
 		{"remove", `{"primary":{"id":"10"},"secondary":[{"id":"20"},{"id":"42"}]}`, `{"primary":{"id":"10"},"secondary":[{"id":"42"}]}`, `{"project":{"secondary":[42]}}`, false, false},
 		{"promote", `{"primary":{"id":"42"},"secondary":[{"id":"10"}]}`, `{"primary":{"id":"10"},"secondary":[{"id":"42"}]}`, `{"project":{"primary":10,"secondary":[42]}}`, false, false},
 		{"cascade", "null", `{"primary":{"id":"10"}}`, "", true, true},
+		{"no primary", `{"primary":null,"secondary":[{"id":"20"}]}`, `{"primary":null,"secondary":[{"id":"42"}]}`, "", false, true},
+		{"clear primary", `{"primary":{"id":"10"},"secondary":[{"id":"20"}]}`, `{"primary":null,"secondary":[{"id":"20"}]}`, "", false, true},
+		{"clear all", `{"primary":{"id":"10"}}`, "null", "", false, true},
 		{"unknown", "", `{"primary":{"id":"10"}}`, "", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -356,7 +359,7 @@ func TestProjectWrite(t *testing.T) {
 			}
 			want, _ := readProjects([]byte(tc.want))
 			req := module.Request{Task: module.Task{"key": "X-1"}, Version: "1", Changes: module.Task{"projects": want}, Before: module.Task{"projects": before}}
-			if _, err := c.write(req, false); (err != nil) != tc.blocked || writes != 0 {
+			if res, err := c.write(req, false); (err != nil) != tc.blocked || writes != 0 || (tc.blocked && tc.name != "unknown") != res.Rejected {
 				t.Fatal(err, writes)
 			}
 			if _, err := c.write(req, true); (err != nil) != tc.blocked {
@@ -377,6 +380,7 @@ func TestProjectWrite(t *testing.T) {
 
 func TestProjectConflict(t *testing.T) {
 	writes := 0
+	code := 200
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /v3/issues/X-1":
@@ -385,6 +389,7 @@ func TestProjectConflict(t *testing.T) {
 			fmt.Fprint(w, "[]")
 		case "PATCH /v3/issues/X-1":
 			writes++
+			w.WriteHeader(code)
 			fmt.Fprint(w, `{"key":"X-1"}`)
 		default:
 			t.Error(r.Method, r.URL)
@@ -407,6 +412,12 @@ func TestProjectConflict(t *testing.T) {
 	req.Version = "1"
 	if _, err := c.write(req, true); err == nil || writes != 1 {
 		t.Fatal("accepted unconfirmed result", err, writes)
+	}
+	for _, code = range []int{400, 409, 412, 422, 500} {
+		res, err := c.write(req, true)
+		if err == nil || res.Rejected != (code == 400 || code == 422) {
+			t.Fatal(code, err, res)
+		}
 	}
 }
 
@@ -447,5 +458,149 @@ func TestMalformedProjects(t *testing.T) {
 		if _, err := readProjects([]byte(raw)); err == nil {
 			t.Error(raw)
 		}
+	}
+}
+
+func TestSecondaryWithoutPrimary(t *testing.T) {
+	roles, err := readProjects([]byte(`{"primary":null,"secondary":[{"id":"42"},{"shortId":20},{"id":"42"}]}`))
+	got, _ := json.Marshal(roles)
+	if err != nil || string(got) != `{"primary":null,"secondary":[20,42]}` {
+		t.Fatal(string(got), err)
+	}
+	for _, raw := range []string{`{"secondary":[{"id":"42"}]}`, `{"primary":null,"secondary":[{"id":"+42"}]}`, `{"primary":null,"unexpected":[]}`} {
+		if _, err := readProjects([]byte(raw)); err == nil {
+			t.Error(raw)
+		}
+	}
+}
+
+func TestCardStatusAndAssignment(t *testing.T) {
+	for _, tc := range []struct {
+		who, typ, state string
+		mine            bool
+	}{
+		{`{"id":"alex"}`, `{"key":"paused","id":"done"}`, "paused", true},
+		{`{"id":"42"}`, `{"key":"other","id":"inProgress"}`, "in_progress", true},
+		{`{"id":"other","cloudUid":"cloud"}`, `{"key":"done"}`, "cancelled", true},
+		{`{"id":"other","display":"alex"}`, `{"id":"new"}`, "open", false},
+		{"null", `{"key":"future"}`, "unknown", false},
+	} {
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/myself":
+				fmt.Fprint(w, `{"login":"alex","trackerUid":42,"cloudUid":"cloud"}`)
+			case "/issues/X-1":
+				fmt.Fprintf(w, `{"key":"X-1","summary":"test","version":1,"assignee":%s,"status":{"key":"onHold"},"statusType":%s,"resolution":{"key":"wontfix"}}`, tc.who, tc.typ)
+			case "/issues/X-1/links":
+				fmt.Fprint(w, "[]")
+			default:
+				t.Error(r.URL)
+			}
+		})
+		res, err := c.read(false, []string{"X-1"})
+		rec := res.Records["X-1"]
+		if err != nil || rec.Mine != tc.mine || rec.State != tc.state || rec.Task["status"] != "onHold" {
+			t.Error(tc, rec, err)
+		}
+	}
+}
+
+func TestStatusCache(t *testing.T) {
+	pages := 0
+	card := "null"
+	last := "3"
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/myself":
+			fmt.Fprint(w, `{"login":"alex"}`)
+		case "/issues/X-1", "/issues/X-2", "/issues/X-3":
+			name := map[string]string{"/issues/X-1": "later", "/issues/X-2": "missing", "/issues/X-3": "first"}[r.URL.Path]
+			fmt.Fprintf(w, `{"key":%q,"summary":"private","version":1,"status":{"key":%q},"statusType":%s}`, r.URL.Path[8:], name, card)
+		case "/statuses":
+			pages++
+			w.Header().Set("X-Total-Pages", "3")
+			switch r.URL.Query().Get("page") {
+			case "1":
+				fmt.Fprint(w, `[{"key":"first","type":"new"}]`)
+			case "2":
+				fmt.Fprint(w, `[{"key":"later","type":"paused"}]`)
+			case "3":
+				w.Header().Set("X-Total-Pages", last)
+				fmt.Fprint(w, `[{"key":"last","type":"done"}]`)
+			default:
+				t.Error(r.URL)
+			}
+		default:
+			fmt.Fprint(w, "[]")
+		}
+	})
+	check := func(key, state string, count int) {
+		t.Helper()
+		res, err := c.read(false, []string{key})
+		if err != nil || res.Records[key].State != state || pages != count {
+			t.Fatal(res.Records, err, pages)
+		}
+		for _, secret := range []string{"private", "alex", "secret", c.base, "org"} {
+			if strings.Contains(string(res.Cache), secret) {
+				t.Fatal("private cache")
+			}
+		}
+		c.cache = res.Cache
+	}
+	check("X-1", "paused", 2)
+	check("X-3", "open", 2)
+	check("X-2", "unknown", 5)
+	check("X-2", "unknown", 5)
+	var cache statusCache
+	if err := json.Unmarshal(c.cache, &cache); err != nil {
+		t.Fatal(err)
+	}
+	cache.Missing["missing"] = time.Now().Add(-25 * time.Hour)
+	c.cache, _ = json.Marshal(cache)
+	check("X-2", "unknown", 8)
+	card = `{"key":"inProgress"}`
+	check("X-2", "in_progress", 8)
+	check("X-1", "in_progress", 8)
+	card = "null"
+	check("X-2", "in_progress", 8)
+	c.refresh = true
+	last = "2"
+	if res, err := c.read(false, []string{"X-1"}); err == nil || !res.Partial || res.Cache != nil {
+		t.Fatal(err, res)
+	}
+	last = "3"
+	check("X-1", "paused", 14)
+	c.refresh = false
+	c.cache = []byte("bad")
+	check("X-1", "paused", 16)
+}
+
+func TestCacheScope(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) { t.Error("unexpected request") })
+	d := c.directory()
+	d.Types["ready"] = "new"
+	c.cache, _ = json.Marshal(d)
+	for _, key := range []string{"organization", "cloud", "root"} {
+		other := *c
+		other.params = module.Task{"organization": "org"}
+		switch key {
+		case "organization":
+			other.params["organization"] = "different"
+		case "cloud":
+			other.params["cloud"] = true
+		case "root":
+			other.base += "/v3"
+		}
+		if len(other.directory().Types) > 0 {
+			t.Error(key)
+		}
+	}
+}
+
+func TestAmbiguousPatch(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) })
+	res, err := c.write(module.Request{Task: module.Task{"key": "X-1"}, Changes: module.Task{"title": "new"}, Version: "1"}, true)
+	if err == nil || res.Rejected {
+		t.Fatal(err, res)
 	}
 }

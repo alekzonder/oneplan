@@ -66,13 +66,29 @@ and blocker chains outside these branches stay in the snapshot as context.
 Following a parent or blocker does not open its other branches.
 Project references use `project:<shortId>`. No rank is inferred for a project without `importance`.
 
-The module matches the assignee against the current account and maps
+The assignee ID must match your login exactly or equal your numeric
+Tracker UID in decimal form. A matching nonempty Cloud UID also works.
+Display names do not count.
+
+The module keeps the issue’s original status key and maps
 [status types](https://yandex.ru/support/tracker/ru/api/admin/get-statuses)
-`new`, `inProgress` and `done` to open, in progress and closed.
+`new`, `inProgress`, `paused` and `done` to open, in progress, paused and
+closed. Paused issues stay active and block dependent work.
 For a closed issue, resolutions such as `cancelled`, `duplicate`,
 `invalid` and `wontfix` count as cancellation. A cancelled blocker
 keeps dependent work out of [ready](/planning). Unrecognized types
 remain unknown. Make status changes in Tracker and pull again.
+
+A recognized `statusType.key` on the issue takes precedence, followed by
+`statusType.id`. If the type is absent, Oneplan looks up the status key
+in a local cache for this API root, organization ID and organization kind.
+It reads pages of `/statuses` only until all needed keys are found.
+Known mappings have no expiry. A key missing from the complete directory
+is checked again after 24 hours. An issue can supply a type at any time.
+
+Use `oneplan pull --refresh-cache` to rebuild the whole directory, for
+example after a workflow change. An interrupted read leaves the previous
+cache and complete snapshot in place.
 
 ## Order issues
 
@@ -96,17 +112,23 @@ and 3 while leaving 7 alone. Review the external values in
 
 ## Project membership
 
-Use `oneplan project list <key>` to compare local roles with the snapshot.
+Use `oneplan task project list <key>` to compare local roles with the snapshot.
 The [v3 edit API](https://yandex.ru/support/tracker/ru/api/issues/patch-issue)
 accepts numeric project `shortId` values. Set the API root to end in
 `/v3` for membership writes. Add a project after publishing the issue.
 Tracker supports one primary and up to 39 secondary projects.
 
 The module reads the issue again before writing. It checks the version,
-primary and full secondary set, sends the requested secondary set and
-only includes the primary if it changed. It reads back both roles to
+primary and full secondary set, then sends only the roles that changed. It reads back both roles to
 confirm the result. An omitted project field blocks edits. Explicit
-`null` indicates no membership.
+`project: null` indicates no membership. A null primary with secondary
+IDs keeps those memberships without promoting any of them. A nonempty
+secondary list with the primary field omitted makes the read incomplete.
+
+Oneplan can send secondary changes while a primary remains set.
+You can propose and preview changes that leave no primary, including
+clearing all projects. The module refuses those writes because the
+Tracker API behavior is unverified. The edits stay pending locally.
 
 [Tracker project moves](https://yandex.ru/support/tracker/ru/manager/create-project.html)
 can include children. The API does not guarantee that a primary change
