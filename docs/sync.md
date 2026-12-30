@@ -11,6 +11,11 @@ oneplan list
 oneplan diff
 ```
 
+Use `status` for a summary of changed fields, pending publications and
+local drafts. Use `diff` to compare each changed field with its base.
+Conflicts show the base, local and remote values. Drafts appear as a
+count in the diff because they require explicit publication.
+
 Set [the queue and credentials](/tracker) before publication. Set `EDITOR`
 to an executable to use `oneplan edit <id>`, or edit documents in place
 and run `oneplan organize`. Publish parents and required local dependencies

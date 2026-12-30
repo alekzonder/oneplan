@@ -296,6 +296,8 @@ func (w *Workspace) Organize(dry bool) error {
 		if dry {
 			w.preview[k] = to
 			w.Log = append(w.Log, fmt.Sprintf("%s  %s -> %s", k, d.Path, to))
+		} else if w.human {
+			w.Log = append(w.Log, w.label(k)+"\n  "+to)
 		} else {
 			w.Log = append(w.Log, text(d.Task["id"])+"  "+to)
 		}

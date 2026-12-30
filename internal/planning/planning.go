@@ -23,6 +23,7 @@ type View struct {
 }
 
 type row struct {
+	waits    map[int]string
 	issues   []string
 	ID       string      `json:"id,omitempty"`
 	Key      string      `json:"key"`
@@ -219,6 +220,10 @@ func (v View) blockers(item *row) {
 				item.Depends = append(item.Depends, dep)
 				state := v.execution(dep)
 				if state != "closed" && state != "done" || v.Conflicts[dep] != "" {
+					if item.waits == nil {
+						item.waits = map[int]string{}
+					}
+					item.waits[len(item.Reasons)] = dep
 					item.Reasons = append(item.Reasons, k+" waits for "+dep+" ("+state+")")
 				}
 			}
