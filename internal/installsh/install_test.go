@@ -30,7 +30,7 @@ func asset() string { return fmt.Sprintf("oneplan_%s_%s", runtime.GOOS, runtime.
 func fakeBinary(version string) string {
 	return "#!/bin/sh\n" +
 		"[ -n \"${CALLS:-}\" ] && echo \"" + version + " $*\" >> \"$CALLS\"\n" +
-		"echo \"oneplan " + version + " (protocol 1)\"\n"
+		"echo \"oneplan " + version + " (protocol 2)\"\n"
 }
 
 func (g *fakeGitHub) start(t *testing.T) *httptest.Server {
