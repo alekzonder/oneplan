@@ -1,0 +1,518 @@
+# oneplan
+
+> Plan work in Markdown and synchronize tasks with Yandex Tracker.
+
+# Oneplan
+Source: https://alekzonder.github.io/oneplan
+
+Oneplan keeps task descriptions in Markdown and calculates which tasks
+can start from a saved Tracker snapshot. You decide who takes the work.
+The CLI runs on demand and works offline between synchronizations.
+
+## First workspace
+
+[Install Oneplan](/installation), open a directory where you want to keep
+your plan, then run `oneplan init`. Review the generated
+`.oneplan/config.yaml` and configure [Yandex Tracker](/tracker).
+Keep each workspace connected to one tracker.
+
+## Daily workflow
+
+```sh
+oneplan pull
+oneplan status
+oneplan ready
+oneplan blocked
+```
+
+Inspect the [plan](/planning), edit the [task files](/workspace) and run
+`oneplan diff`. When you want to exchange changes to published tasks, run
+`oneplan sync`. See [synchronization](/sync) for conflict handling.
+
+A draft has no remote key. Publish each draft separately with
+`oneplan publish <path>` when its content and links are ready to share.
+
+## Extend Oneplan
+
+The [module protocol](/protocol) lets a separate executable connect the
+CLI to a task system. Start with the [development guide](/development)
+to build and test both executables.
+
+---
+
+# Development
+Source: https://alekzonder.github.io/oneplan/development
+
+## Build and test
+
+Install Go 1.26.5, Make, a C compiler for the race detector, Node.js 22
+and npm. The first run downloads pinned tools and dependencies.
+
+```sh
+make check
+make build
+make docs-build
+```
+
+`make check` checks formatting, runs Go vet and golangci-lint and executes
+tests with the race detector. Use `make fmt` to format Go files. Keep
+each function at or below cyclomatic complexity 25. Exercise failures
+with local fixtures in temporary directories and loopback HTTP servers.
+
+The CLI starts in `cmd/oneplan`. The built-in module lives in
+`cmd/oneplan-yandex-tracker`. See the [protocol](/protocol) before
+changing `pkg/module`. Installation tests exercise the shell installer
+in `internal/installsh` and verify downloaded assets in `internal/install`.
+
+## Documentation site
+
+`make docs-build` checks Markdown links and headings, runs Blume doctor
+and builds `docs/dist/`. Preview with `cd docs && npm run dev` after the
+first build. Use a YAML title, sections starting at level two, links by
+site route and console output captured from real commands. Add pages to
+`docs/meta.ts`. Internal project notes in `docs/superpowers/` stay offline.
+
+## Releases
+
+Pull requests and pushes to main run all three checks above. A tag
+matching `v*` runs those checks before building the CLI and modules
+for Linux and macOS on amd64 and arm64. To inspect the files locally
+without publishing, run the following from the repository root on Linux.
+
+```sh
+make release-assets VERSION=0.1.0
+(cd dist/release && sha256sum -c checksums.txt)
+```
+
+The release workflow uploads the binaries and checksums to GitHub Releases.
+After publication, `make docs` commits the site in a temporary worktree
+and pushes branch `docs`. Configure GitHub Pages to serve that branch
+from its root. Use `make docs-build` for local verification.
+
+---
+
+# Installation and updates
+Source: https://alekzonder.github.io/oneplan/installation
+
+## Build locally
+
+From the repository root, use Go 1.26.5 and Make.
+
+```sh
+make build
+export PATH="$PWD/dist:$PATH"
+oneplan --version
+```
+
+Keep `dist/oneplan` together with `dist/modules/oneplan-yandex-tracker`.
+For a development checkout rerun `make build` to incorporate local changes.
+
+## Install from a release
+
+Once a [stable release](https://github.com/alekzonder/oneplan/releases)
+is available, use Linux or macOS on amd64 or arm64. Download and inspect
+the installer before running it.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/alekzonder/oneplan/main/install.sh -o install.sh
+sh install.sh --help
+sh install.sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+The installer verifies SHA-256 against the release's `checksums.txt`,
+runs the binary to check it starts and replaces `~/.local/bin/oneplan`.
+It then installs Yandex Tracker at the same version. The CLI stays
+installed if this last step fails. To retry, rerun the installer.
+Use `--version <version>` to choose a release, `--bin-dir` to change the
+destination or `--no-modules` to install only the CLI.
+
+## Manage modules
+
+Only install modules from trusted repositories. Installation runs
+downloaded code for discovery. A module also receives workspace parameters
+and task data during synchronization. Release checksums verify the
+download against the publisher's files.
+
+```sh
+oneplan module install alekzonder/oneplan yandex-tracker
+oneplan self-update
+oneplan module update
+```
+
+Omit the name to install every module for your platform in the repository's
+latest stable release. Use `name@version` to select a version. Updates
+use the origins in `installed.json` and target the latest stable release,
+including for previously pinned installs. Reinstall a specific version
+to roll back. The CLI updates separately and accepts `--version <version>`.
+Set `GITHUB_TOKEN` if module or CLI updates hit the API rate limit.
+
+Modules live in `modules/` beside the resolved executable. To change
+this directory, export `ONEPLAN_MODULES_DIR` before installation and
+during use. The installer and module commands also accept a one-time
+`--modules-dir` override. The CLI searches `PATH` if the configured
+module is absent from the directory.
+
+---
+
+# Planning offline
+Source: https://alekzonder.github.io/oneplan/planning
+
+## Find work to start
+
+Run `oneplan ready` to see which tasks can start. Use `oneplan ready --limit 3` for the first three after ranking. Zero returns the entire queue. The first line tells you when Oneplan last checked the remote data. Run `oneplan pull` to refresh it before assigning work.
+
+```text
+snapshot 2026-12-30T12:00:00Z
+TASK-7 Check metrics open planning=ready [ready] [97]
+```
+
+Here `open` is the execution state from the snapshot. The local assessment is `planning=ready`. The marker `[ready]` means the task passed all the checks. The final brackets show the importance path.
+
+A task must be published, in the selection, open, marked ready locally, free of conflicts and have no children. It must be unassigned or assigned to you. Work already in progress stays out of the queue.
+
+Use `oneplan blocked` to see exclusions or `oneplan explain TASK-7` to inspect one decision. Only confirmed closure clears a dependency. A child inherits its ancestors’ dependencies. An open parent alone does not block the child. If a parent depends on a Story, closing the Story’s children leaves that dependency in force until the Story itself closes.
+
+Local additions to dependencies take effect immediately. Removing a dependency locally leaves it in force until the saved snapshot confirms the removal. Review warnings about changed text and links before handing off work.
+
+## Read the order
+
+Oneplan compares importance values from root to leaf, highest first. A path of `[99 96]` outranks `[98 99]`. Tasks with their own importance of 100 through 110 come first among eligible tasks, ordered by that value and then by path. Equal paths use the task key.
+
+A single project can supply the first rank. Multiple projects or missing importance produce a warning and an undefined path. These tasks appear once, after known paths at the same urgency.
+
+## Inspect the plan
+
+| Command | Result |
+| --- | --- |
+| `oneplan overview` | Counts by local planning status |
+| `oneplan list` | Local tasks including drafts |
+| `oneplan show tasks/example.md` | Draft fields and description |
+| `oneplan tree` | Hierarchy with local changes |
+| `oneplan tree TASK-7 --depth 1` | Selected root and its immediate children. Depth zero shows just the root |
+| `oneplan tree --tracker` | Saved hierarchy including context records |
+| `oneplan graph` | Tasks and their effective dependencies |
+| `oneplan graph TASK-7` | Selected subtree and its blockers, including dependencies outside the branch |
+| `oneplan dep list TASK-7` | Direct and inherited dependencies |
+| `oneplan dep tree TASK-7` | Dependency chains |
+| `oneplan dep tree TASK-7 --reverse` | Tasks waiting on this blocker, including inherited and indirect dependencies |
+| `oneplan dep cycles` | Cycles through parent and dependency links |
+| `oneplan check` | Missing links, conflicts, cycles and warnings. Returns a nonzero exit code when review is needed |
+
+## Identify parallel branches
+
+Graph stages start at 1 for tasks without dependencies. Each later stage comes after the last stage of its blockers. Tasks sharing a stage have no dependency on one another and can potentially run in parallel. The graph includes closed dependencies to show the full sequence. Use `ready` to check which tasks can start now. Missing dependencies and dependency cycles leave the affected tasks without a stage.
+
+## Use JSON with a planner
+
+Read `snapshot` for freshness and `tasks` for the queue. Inspect `reasons` and `warnings` when explaining a decision.
+
+```sh
+oneplan ready --json
+oneplan explain TASK-7 --json
+```
+
+These commands read local data. Publish a chosen draft explicitly with `oneplan publish tasks/example.md`. Use `oneplan sync` for subsequent changes to published tasks. Sync leaves unpublished drafts local.
+
+## Project context and older plans
+
+A root task with exactly one known project appears beneath that project
+in the tree. Its actual parent field stays unchanged. Multiple memberships
+are reported as ambiguous. Older documents with `tracker` or
+`planner_status` and rank 100 receive a warning and no automatic blocker
+boost. Review the intended importance before assigning the task.
+
+---
+
+# Module protocol and Go SDK
+Source: https://alekzonder.github.io/oneplan/protocol
+
+## Inspect a provider
+
+Each task system is an executable called `oneplan-<name>`. Oneplan starts
+a process for each operation and passes the operation as its only argument.
+Reserve stdout for one JSON value. Use stderr for diagnostics and keep
+secrets out of both streams. Only install [trusted modules](/installation).
+
+Run this from the checkout to inspect the bundled provider without a token.
+
+```console
+$ go run ./cmd/oneplan-yandex-tracker describe | jq '{name, protocol, capabilities}'
+{
+  "name": "yandex-tracker",
+  "protocol": 1,
+  "capabilities": [
+    "pull",
+    "get",
+    "validate",
+    "push"
+  ]
+}
+```
+
+The description must identify the module by its file name suffix. It
+also provides a `params_schema` JSON Schema for configuration and a map
+of field names to synchronization rules.
+
+| Rule | Meaning |
+| --- | --- |
+| `bidirectional` | Compare the local and remote values to the agreed base |
+| `pull` | Import from the remote system |
+| `push` | Send local changes without clearing the field during import |
+| `local` | Preserve in Markdown and exclude from remote changes |
+
+## Serve requests
+
+Import `github.com/alekzonder/oneplan/pkg/module`. Call
+`module.Main(description, handler)` from the executable. The SDK answers
+`describe` with `module.ProtocolVersion` and decodes each remaining request
+from stdin. The handler signature is
+`func(string, module.Request) (module.Response, error)`.
+Use `module.Run` with supplied arguments and streams in tests.
+
+| Operation | Inputs and result |
+| --- | --- |
+| `pull` | Read all configured queries and the known `keys`. Return records keyed by external ID, including any context needed to plan. |
+| `get` | Refresh requested keys, including current versions and links. Report inaccessible or absent records by key in `missing`. |
+| `validate` | Check whether the proposed operation is supported. Perform no writes. |
+| `push` | Apply only `changes` to an existing task under the supplied version and link conditions, or create when `create` is true. Return the new `key` after creation. |
+
+Each request includes expanded `params`. Treat the full `task` as context.
+Reject unsupported changes. Use `version` as an opaque string and `links`
+to identify existing relationships. Return an error if a precondition fails.
+
+## Preserve snapshot integrity
+
+Each entry in `records` contains a `task` whose `key` matches the map key.
+For a regular task, include a nonempty `version` and `task.title`, a string
+`task.description` and an array for `task.depends_on` when present.
+Set `selected` for direct query matches, `mine` for tasks assigned to
+the current user and `state` for the normalized execution state. Include
+`children` for hierarchy checks and distinguish context records from
+selected tasks. Supply an empty object for a complete empty selection.
+
+Return `partial: true` if a read could not finish. An error returned
+from the handler becomes the response's `error` string. Invalid JSON,
+an incompatible protocol, a process failure or a timeout also fail the
+operation. See [synchronization](/sync) and the [Tracker adapter](/tracker)
+for how Oneplan uses this contract.
+
+---
+
+# Synchronization and recovery
+Source: https://alekzonder.github.io/oneplan/sync
+
+## Daily workflow
+
+```bash
+oneplan pull
+oneplan status
+oneplan create "Add metrics" --importance 96
+oneplan edit tasks/add-metrics.md
+oneplan diff
+oneplan publish tasks/add-metrics.md
+oneplan sync
+```
+
+Set [the queue and credentials](/tracker) before publication. Set EDITOR
+to the executable you use to edit Markdown. You can also edit files directly.
+A draft remains local until you publish it. Publication retains the file
+and writes its key. Publish parents and required local dependencies first.
+
+Use `pull` to read remote changes. Use `push` to send edits to existing
+tasks. **Running sync automatically writes to the remote system.** It
+pulls and then pushes independent changes. For a review step, run
+`pull`, inspect `diff`, then use `push`. The diff uses the last available
+snapshot. A task that leaves a query remains linked while accessible.
+
+## Merge fields and links
+
+Oneplan compares each value with its last agreed base. Different fields
+can change on both sides. A conflicting field blocks the task until
+you inspect both versions with `oneplan diff` and choose one.
+
+```bash
+oneplan resolve SHOP-42 title remote
+oneplan resolve SHOP-42 description local
+oneplan push
+```
+
+For a manual merge, edit the file before choosing local. If the
+remote value changed again, pull and review the new conflict.
+Keep the remote value for read-only fields. A changed description or
+title can need another review even if the task was already marked ready.
+Confirm the evaluation with `oneplan update SHOP-42 --planning-status ready`.
+
+Omit `parent` or `importance` to leave the remote value alone. Pull restores
+the remote value in the file. To clear a value, write `parent: null` or
+`importance: null` in the front matter. You can also clear the parent with
+`oneplan update SHOP-42 --parent ''`.
+
+An absent `depends_on` leaves dependencies alone. An empty list
+removes previously known dependencies. Concurrent additions are preserved.
+Oneplan adds replacement links before removing old ones and stops removals
+if the earlier steps fail. Multiple writes can succeed independently.
+If reparenting would temporarily create a cycle, move the old child first
+and push that change separately.
+Pull again and inspect remaining differences after a partial operation.
+
+## Recover a publication
+
+If creation times out, check `oneplan status` and inspect the remote queue
+before any new publication. Keep the original file at its original path.
+Once you confirm the created key and matching title, run
+`oneplan recover tasks/add-metrics.md SHOP-42`. If pull already imported
+a separate file for the same key, back up both files and move the duplicate
+outside the tasks directory before recovery. If interrupted after the key
+was saved, repeat the same recovery command. Recovery links the local file
+without sending edits. Review `oneplan diff` before pushing.
+
+If you have verified that no issue was created and no key was returned,
+run `oneplan recover tasks/add-metrics.md --not-created` to clear the
+pending attempt. Publish again explicitly when ready. An incorrect
+confirmation can create a duplicate on retry. Never assume a failed lookup
+proves creation failed. Preserve the workspace and investigate an unknown
+outcome before clearing any state. Use [workspace recovery](/workspace)
+for lost files or snapshots.
+
+## Automation
+
+Run `oneplan status --json`, `oneplan ready --json` and
+`oneplan explain SHOP-42 --json` for structured output. Check exit status
+and snapshot time before assigning work. A nonzero exit can mean some
+tasks succeeded while others need review. A planning agent should run
+`pull` for read-only refresh and reserve `publish` and `sync` for
+authorized writes.
+
+---
+
+# Yandex Tracker
+Source: https://alekzonder.github.io/oneplan/tracker
+
+## Connect a workspace
+
+Get an [OAuth token and organization ID](https://yandex.ru/support/tracker/ru/api/access)
+for an account with access to the queues you plan to use. Set
+`TRACKER_TOKEN` in your environment. Put the following in
+`.oneplan/config.yaml`, replacing the organization ID and queue key.
+
+```yaml
+module: yandex-tracker
+params:
+  token: ${TRACKER_TOKEN}
+  organization: "1234567"
+  queue: SHOP
+  queries:
+    - 'Queue: SHOP'
+```
+
+Keep the organization ID quoted. For a Yandex Cloud organization,
+add `cloud: true` under `params` to send `X-Cloud-Org-ID`. The default
+header is `X-Org-ID` for Yandex 360. The module uses OAuth with the
+public Tracker v3 API. IAM tokens are unsupported.
+
+Run `oneplan pull` to check read access without publishing anything.
+Only [queries](https://yandex.ru/support/tracker/ru/user/query-filter)
+select tasks. The optional `queue` supplies the destination for
+`oneplan publish` when a draft has no `queue` of its own.
+
+## What the module reads
+
+The module combines [search results](https://yandex.ru/support/tracker/ru/api/issues/search-issues)
+by key. It checks page counts and fetches 50 tasks per page. Split
+queries returning 10,000 or more tasks into smaller searches. A missing
+page, an unstable count or a network failure prevents snapshot replacement.
+Each HTTP request has a 20-second timeout.
+
+Previously published tasks remain linked after leaving the selection.
+Parents, direct children of selected tasks, projects and blocker chains
+can appear in the snapshot without becoming documents. Project references
+use `project:<id>`. No rank is inferred for a project without `importance`.
+
+The module matches the assignee against the current account and maps
+[status types](https://yandex.ru/support/tracker/ru/api/admin/get-statuses)
+`new`, `inProgress` and `done` to open, in progress and closed. Paused,
+cancelled and unfamiliar types require review.
+
+## Write permissions and limits
+
+| Operation | Behavior |
+| --- | --- |
+| [Publish](https://yandex.ru/support/tracker/ru/api/issues/create-issue) | Checks queue requirements and referenced tasks. A queue requiring unsupported fields can block creation. Dependencies are sent separately after the key is known. |
+| [Edit](https://yandex.ru/support/tracker/ru/api/issues/patch-issue) | Sends approved changes to title, description, type, parent and importance with the server version. Pull again after a version conflict. |
+| Importance | Requires a writable global field with ID `importance`. A missing or read-only field blocks the write. Priority stays separate. |
+| [Dependencies](https://yandex.ru/support/tracker/ru/api/issues/link-issue) | Checks the issue version and link IDs, confirms additions before removals and deletes only known link IDs. Link endpoints have no documented atomic version check. Concurrent changes can still occur between requests. |
+| Status, priority, assignee, projects | Pulled from Tracker. Make changes in Tracker. |
+| Planning status and custom notes | Kept locally. |
+
+HTTP 403 indicates denied access. HTTP 404 means the requested resource
+could not be found. Neither confirms completion. After an interrupted
+publication, inspect Tracker before retrying and follow the
+[recovery steps](/sync).
+
+Request examples and limits follow the public API documentation. The test
+suite uses a local HTTP server. Check your organization's field definitions
+and link directions in a test queue before enabling writes.
+
+---
+
+# Workspace and recovery
+Source: https://alekzonder.github.io/oneplan/workspace
+
+## Start a plan
+
+Run `oneplan init` in the directory that should hold the plan. Commands
+search upward for the nearest `.oneplan/`. A repeat initialization
+reuses that workspace and preserves existing settings. For two independent
+connections, initialize sibling directories.
+
+| Path inside `.oneplan/` | Contents |
+| --- | --- |
+| `config.yaml` | One module name and its parameters, including selection queries |
+| `tasks/` | One Markdown file for each task or draft |
+| `projects/` | Local project notes, decisions and research |
+| `ideas/` | Free-form notes outside the task list |
+| `.state/` | Last agreed values, file bindings and pending operations |
+| `.cache/` | Last complete snapshot for offline planning |
+
+Keep secrets in environment variables and refer to them by name in
+[Tracker configuration](/tracker). Task documents and snapshots can contain
+private work data. Initialization ignores the two service directories in
+Git. Choose which other files to commit and back up independently.
+
+## Write a task
+
+Save this example as `.oneplan/tasks/metrics.md`. The YAML describes
+the task and the Markdown body supplies its description.
+
+```markdown
+---
+title: Count refunds by outcome
+type: task
+planning_status: draft
+importance: 96
+---
+
+Report the number of successful and failed refunds each day.
+```
+
+Use a published key such as `SHOP-42` for a remote dependency or a
+relative path such as `./fixture.md` for a nearby draft. A path is
+relative to the referencing file. Use `parent` to represent hierarchy
+and `depends_on` for blocking work. A folder name carries no rank or
+parent relationship. Keep one file per key, even across renames.
+
+## Recover a plan
+
+- **Deleted draft or unsent changes.** Restore the file from Git or a
+  backup. A snapshot cannot recover text that only existed locally.
+- **Missing published file.** Run `oneplan pull` with access to the
+  original task. Oneplan can restore it from the current card and saved
+  local fields. Removing a file never requests remote deletion.
+- **Missing snapshot.** Run `oneplan pull` before using the ready queue.
+  Keep `.state/` intact. It contains the baseline for the next comparison.
+- **Missing baseline or interrupted publication.** Preserve a copy of the
+  workspace. Inspect the remote card and `oneplan status` before retrying.
+  Follow [synchronization and recovery](/sync) to reconcile differences.
+- **Workspace busy.** Wait for the active writer to finish. Deleting a
+  lock file while another command runs could allow conflicting writes.
