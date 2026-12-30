@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/alekzonder/oneplan/pkg/module"
 )
@@ -36,6 +37,11 @@ func (w *Workspace) ordered(local []string) ([]string, string) {
 
 func (w *Workspace) planOrder(local []string) {
 	remote, issue := w.ordered(local)
+	for _, k := range local {
+		if remoteGroup(Record{Task: w.Entries[k].Base}) != w.group(k) {
+			issue = "sync parent changes before reordering"
+		}
+	}
 	if issue == "" && (!w.Order.Independent || w.Fields["importance"] != "bidirectional") {
 		issue = "module cannot safely reorder selected tasks"
 	}
@@ -104,6 +110,10 @@ func (w *Workspace) inspectOrder(group []string) orderState {
 			e.cloned = false
 			state.changed = state.changed || e.Visible != r.Selected || !equal(e.Base["importance"], r.Task["importance"])
 			e.Visible = r.Selected
+			if strings.HasPrefix(w.Docs[k].Path, "completed/") {
+				set(e.Base, "importance", r.Task["importance"])
+				continue
+			}
 		}
 		if !e.Visible {
 			continue
@@ -228,12 +238,17 @@ func (w *Workspace) verifyGroup(fresh module.Response, g string, group []string,
 	if w.Order == nil || !w.Order.Independent || w.Fields["importance"] != "bidirectional" {
 		return fmt.Errorf("module cannot safely reorder selected tasks")
 	}
+	slots := map[string]bool{}
+	for _, k := range group {
+		slots[text(fresh.Records[k].Task["importance"])] = true
+	}
 	for _, k := range group {
 		r := fresh.Records[k]
 		n, ok := jobs[k]["importance"].(int)
-		if !ok || n < w.Order.Min || n > w.Order.Max || !r.Selected || remoteGroup(r) != g || w.Docs[k] == nil || w.group(k) != g || w.closed(k) || r.Version != w.Records[k].Version || !equal(r.Task, w.Records[k].Task) {
+		if !ok || !slots[strconv.Itoa(n)] || n < w.Order.Min || n > w.Order.Max || !r.Selected || remoteGroup(r) != g || w.Docs[k] == nil || w.group(k) != g || w.closed(k) || r.Version != w.Records[k].Version || !equal(r.Task, w.Records[k].Task) {
 			return fmt.Errorf("unsafe importance change for %s; pull first", k)
 		}
+		delete(slots, strconv.Itoa(n))
 	}
 	return nil
 }

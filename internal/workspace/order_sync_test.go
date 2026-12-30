@@ -157,3 +157,49 @@ func TestArchiveDuringPendingOrder(t *testing.T) {
 		t.Fatal(w.Problems, f)
 	}
 }
+
+func TestMoveBetweenRemoteGroups(t *testing.T) {
+	w, f := sparse(t)
+	w.Fields["parent"] = "bidirectional"
+	f.records["B"].Task["parent"] = "A"
+	mustSync(t, w.Pull(f))
+	mustSync(t, w.Edit("update", "C", Task{"parent": "A", "importance": 2}))
+	mustSync(t, w.Push(f, ""))
+	if f.records["B"].Task["importance"] != 7 || f.records["C"].Task["importance"] != 3 || w.Entries["B"].OrderIssue == "" {
+		t.Fatal(f, w.Problems)
+	}
+}
+
+func TestCloneParentConflict(t *testing.T) {
+	w, f := sparse(t)
+	w.Fields["parent"] = "bidirectional"
+	mustSync(t, w.Pull(f))
+	clear(w.Entries)
+	f.records["B"].Task["parent"] = "A"
+	for range 2 {
+		mustSync(t, w.Pull(f))
+		if w.Entries["B"].Conflicts["parent"] != "A" || w.Docs["B"].Task["parent"] != nil {
+			t.Fatal(w.Entries["B"], w.Docs["B"])
+		}
+	}
+	mustSync(t, w.Resolve(f, "B", "parent", "local"))
+	mustSync(t, w.Push(f, ""))
+	if f.records["B"].Task["parent"] != nil {
+		t.Fatal(f, w.Problems)
+	}
+}
+
+func TestRemoteReopenAppends(t *testing.T) {
+	w, f := sparse(t)
+	for _, state := range []string{"open", "closed", "open", "open"} {
+		r := f.records["C"]
+		r.State = state
+		r.Task["status"] = state
+		f.records["C"] = r
+		mustSync(t, w.Pull(f))
+	}
+	mustSync(t, w.Push(f, ""))
+	if rank(w.Docs["C"]) != 3 || f.writes != 0 {
+		t.Fatal(w.Docs["C"], f)
+	}
+}

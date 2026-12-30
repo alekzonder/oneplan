@@ -21,8 +21,12 @@ Only fresh workspaces. No migration. Preserve user files, secrets, IDs and expli
 
 ## Tasks
 
-- [ ] Workspace storage. Test nested discovery, settings, ignored state, malformed links, collisions and interruption. Change internal/workspace/files.go and ids.go. Implement applyLayout(paths map[string]string) error with stable keys and non-destructive staging. Run go test ./internal/workspace and commit.
-- [ ] Planning. In internal/planning test and implement ascending paths, stable ID ties, list filters, completed children, local execution and readiness checks. Run go test ./internal/planning and commit.
-- [ ] Synchronization. Test sparse priorities, clone, conflicts and publication. Update internal/workspace/merge.go, push.go and Tracker to send only explicit remote order intent. Run go test ./internal/workspace ./cmd/oneplan-yandex-tracker and commit.
-- [ ] Organization and CLI. Exercise create, nested expansion, manual changes, dry runs, recursive transitions, reopening, aliases and large groups. Implement Workspace.Organize(dry bool) error, commands and tests. Verify repeat runs are empty.
-- [ ] Update README, guides and examples. Run make check, make build and make docs-build. Review branch, verify CI, integrate, tag v0.3.0, verify GitHub release assets, update local installation and exercise new examples.
+- [x] Workspace storage. Test nested discovery, settings, ignored state, malformed links, collisions and interruption. Change internal/workspace/files.go and ids.go. Implement applyLayout(paths map[string]string) error with stable keys and non-destructive staging. Run go test ./internal/workspace and commit.
+- [x] Planning. In internal/planning test and implement ascending paths, stable ID ties, list filters, completed children, local execution and readiness checks. Run go test ./internal/planning and commit.
+- [x] Synchronization. Test sparse priorities, clone, conflicts and publication. Update internal/workspace/merge.go, push.go and Tracker to send only explicit remote order intent. Run go test ./internal/workspace ./cmd/oneplan-yandex-tracker and commit.
+- [x] Organization and CLI. Exercise create, nested expansion, manual changes, dry runs, recursive transitions, reopening, aliases and large groups. Implement Workspace.Organize(dry bool) error, commands and tests. Verify repeat runs are empty.
+- [x] Update README and guides. Run make check, make build and make docs-build. Review branch.
+
+## Release checklist
+
+Verify CI, integrate, tag v0.3.0, verify GitHub release assets, update local installation and exercise new examples.
