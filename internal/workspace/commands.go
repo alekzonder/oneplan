@@ -6,6 +6,7 @@ import (
 	"github.com/alekzonder/oneplan/internal/planning"
 	"github.com/alekzonder/oneplan/internal/provider"
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 	"strings"
 )
 
@@ -20,7 +21,7 @@ func (w *Workspace) remote(op string, args []string) error {
 	}
 	w.Fields = c.Desc.Fields
 	w.Order = c.Desc.Order
-	if op == "push" || op == "publish" {
+	if op == "publish" {
 		if err = w.Organize(false); err != nil {
 			return err
 		}
@@ -28,13 +29,6 @@ func (w *Workspace) remote(op string, args []string) error {
 	switch op {
 	case "pull":
 		return w.Pull(c)
-	case "sync":
-		if err = w.Pull(c); err != nil {
-			return err
-		}
-		return w.Push(c, "")
-	case "push":
-		return w.Push(c, "")
 	case "resolve":
 		return w.Resolve(c, w.ID(args[0]), args[1], args[2])
 	case "publish":
@@ -44,9 +38,13 @@ func (w *Workspace) remote(op string, args []string) error {
 	}
 	return fmt.Errorf("unknown operation %s", op)
 }
-func (w *Workspace) report(diff bool) []Task {
+func (w *Workspace) report(diff bool) []Task { return w.reportFor(diff, nil) }
+func (w *Workspace) reportFor(diff bool, b *Batch) []Task {
 	out := []Task{}
 	for _, k := range keys(w.Docs) {
+		if b != nil && !b.Selected[k] && !b.Added[k] {
+			continue
+		}
 		d, e := w.Docs[k], w.Entries[k]
 		item := Task{"task": k, "path": d.Path}
 		switch {
@@ -55,25 +53,7 @@ func (w *Workspace) report(diff bool) []Task {
 		case e == nil:
 			item["state"] = "missing base"
 		default:
-			changes := w.changes(k)
-			if len(changes) > 0 {
-				item["push"] = changes
-			}
-			if len(e.Conflicts) > 0 {
-				item["conflicts"] = e.Conflicts
-			}
-			if msg := w.Missing[k]; msg != "" {
-				item["missing"] = msg
-			}
-			if rec, ok := w.Records[k]; ok && !rec.Selected && !diff {
-				item["selection"] = "outside queries"
-			}
-			if e.Warning != "" && !diff {
-				item["warning"] = e.Warning
-			}
-			if e.OrderIssue != "" {
-				item["order_issue"] = e.OrderIssue
-			}
+			w.fillReport(k, item, diff, b)
 			if len(item) == 2 {
 				continue
 			}
@@ -87,14 +67,42 @@ func (w *Workspace) report(diff bool) []Task {
 		out = append(out, item)
 	}
 	for _, k := range keys(w.Pending) {
+		if b != nil && !b.Selected[k] {
+			continue
+		}
 		out = append(out, Task{"pending": k, "key": w.Pending[k]})
 	}
 	for _, k := range keys(w.Entries) {
-		if w.Docs[k] == nil {
+		if w.Docs[k] == nil && (b == nil || b.Selected[k]) {
 			out = append(out, Task{"restore": k})
 		}
 	}
 	return out
+}
+func (w *Workspace) fillReport(k string, item Task, diff bool, b *Batch) {
+	e := w.Entries[k]
+	changes := w.changes(k)
+	if b != nil {
+		changes = b.Jobs[k]
+	}
+	if len(changes) > 0 {
+		item["push"] = changes
+	}
+	if len(e.Conflicts) > 0 && (b == nil || !b.Added[k]) {
+		item["conflicts"] = e.Conflicts
+	}
+	if msg := w.Missing[k]; msg != "" {
+		item["missing"] = msg
+	}
+	if rec, ok := w.Records[k]; ok && !rec.Selected && !rec.Descendant && !diff {
+		item["selection"] = "outside queries"
+	}
+	if e.Warning != "" && !diff {
+		item["warning"] = e.Warning
+	}
+	if e.OrderIssue != "" {
+		item["order_issue"] = e.OrderIssue
+	}
 }
 func (w *Workspace) execute(cmd *cobra.Command, args []string) error {
 	op := cmd.Name()
@@ -111,7 +119,7 @@ func (w *Workspace) execute(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("provide either a confirmed key or --not-created")
 		}
 		return w.remote(op, args)
-	case "status", "diff":
+	case "status":
 		return w.Organize(true)
 	case "organize":
 		dry, _ := cmd.Flags().GetBool("dry-run")
@@ -166,14 +174,18 @@ func run(cmd *cobra.Command, args []string, asJSON bool) error {
 	}
 	defer w.Close()
 	w.human = !asJSON
+	switch cmd.Name() {
+	case "diff", "sync", "push":
+		return w.runBatch(cmd, args, asJSON)
+	}
 	if err = w.execute(cmd, args); err != nil {
 		return err
 	}
 	out := cmd.OutOrStdout()
-	report := cmd.Name() == "status" || cmd.Name() == "diff"
+	report := cmd.Name() == "status"
 	var items []Task
 	if report {
-		items = w.report(cmd.Name() == "diff")
+		items = w.report(false)
 	}
 	if asJSON {
 		result := Task{"snapshot": w.Time, "changes": items, "messages": w.Log, "problems": w.Problems}
@@ -185,7 +197,7 @@ func run(cmd *cobra.Command, args []string, asJSON bool) error {
 		}
 	} else {
 		if report {
-			w.printReport(out, items, cmd.Name() == "diff")
+			w.printReport(out, items, false)
 		}
 		if w.preview != nil {
 			for _, k := range keys(w.preview) {
@@ -214,6 +226,15 @@ func Commands(asJSON *bool) []*cobra.Command {
 		}
 		defer w.Close()
 		v := w.View()
+		var cfg struct{ Planning planning.Config }
+		data, err := w.root.ReadFile("oneplan.yaml")
+		if err != nil {
+			return v, err
+		}
+		if err = yaml.Unmarshal(data, &cfg); err != nil {
+			return v, fmt.Errorf("invalid planning configuration in oneplan.yaml")
+		}
+		v.Config = cfg.Planning
 		if name == "check" {
 			if err := w.Organize(true); err != nil {
 				return v, err
@@ -263,11 +284,21 @@ func Commands(asJSON *bool) []*cobra.Command {
 		c.Flags().Bool("recursive", false, "Include active descendants")
 		commands = append(commands, c)
 	}
-	return append(commands, move, recoverCmd, organize,
+	for _, op := range []string{"diff", "push", "sync"} {
+		c := command(op+" [tasks...]", map[string]string{"diff": "Preview changes to published tasks", "sync": "Pull, preview, then ask before pushing", "push": "Send the selected changes"}[op])
+		c.Args = cobra.ArbitraryArgs
+		c.Flags().String("tree", "", "Root task ID or key, including local and remote descendants")
+		c.Flags().Bool("skip-unavailable", false, "Skip inaccessible branches with --tree")
+		if op == "sync" {
+			c.Flags().BoolP("yes", "y", false, "Push without a confirmation prompt")
+		}
+		commands = append(commands, c)
+	}
+	return append(commands, move, recoverCmd, organize, projectCommand(asJSON),
 		command("start <task>", "Start work on a local task"), command("reopen <task>", "Return a local task to the active tree"),
-		command("init", "Initialize a local workspace"), command("status", "Show workspace changes and pending creations"), command("diff", "Show local changes against base and snapshot"),
+		command("init", "Initialize a local workspace"), command("status", "Show workspace changes and pending creations"),
 		command("edit <task>", "Open the Markdown file in EDITOR"), command("pull", "Refresh and merge remote tasks"),
-		command("push", "Send changes to published tasks"), command("sync", "Pull and push independent changes"),
+
 		command("publish <task>", "Create a remote task from one draft"),
 		command("resolve <task> <field> <local|remote>", "Resolve a field conflict"),
 		command("expand <task>", "Give a task its own folder for notes"))
