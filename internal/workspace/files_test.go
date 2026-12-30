@@ -3,85 +3,126 @@ package workspace
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func TestFiles(t *testing.T) {
-	dir := t.TempDir()
-	t.Chdir(dir)
-	if err := Init(); err != nil {
+func putFile(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	file := ".oneplan/tasks/old.md"
-	if err := os.WriteFile(file, []byte("---\ntracker: https://tracker.yandex.ru/A-1\nplanner_status: READY\ncustom: hi\n---\n# Title\nBody\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
+}
+func expectFile(t *testing.T, path, data string) {
+	t.Helper()
+	if b, err := os.ReadFile(path); err != nil || string(b) != data {
+		t.Fatalf("%s: %q, %v", path, b, err)
+	}
+}
+func openStorage(t *testing.T) *Workspace {
+	t.Helper()
 	w, err := Open()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer w.Close()
-	d := w.Docs["A-1"]
-	if d == nil || d.Task["planning_status"] != "ready" {
-		t.Fatal(d)
+	t.Cleanup(w.Close)
+	return w
+}
+func TestInitAndDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	putFile(t, ".gitignore", "vendor/")
+	if exists, err := initWorkspace(); err != nil || exists {
+		t.Fatal(exists, err)
 	}
-	if err = os.WriteFile(file, []byte("new"), 0600); err != nil {
+	if b, err := os.ReadFile(".vscode/settings.json"); err != nil || !strings.Contains(string(b), `"explorer.sortOrder": "mixed"`) {
+		t.Fatal(string(b), err)
+	}
+	putFile(t, ".vscode/settings.json", "// custom")
+	putFile(t, "oneplan.yaml", "custom")
+	putFile(t, "projects/nested/docs/notes.md", "text")
+	putFile(t, "ideas/free.md", "No YAML here")
+	t.Chdir("projects/nested")
+	if exists, err := initWorkspace(); err != nil || !exists {
+		t.Fatal(exists, err)
+	}
+	w := openStorage(t)
+	if w.root.Name() != dir || len(w.Docs) != 0 {
+		t.Fatal(w.root.Name(), w.Docs)
+	}
+	t.Chdir(dir)
+	expectFile(t, ".gitignore", "vendor/\n/.oneplan/\n")
+	expectFile(t, "oneplan.yaml", "custom")
+	expectFile(t, ".vscode/settings.json", "// custom")
+	expectFile(t, "projects/nested/docs/notes.md", "text")
+	for _, path := range []string{"tasks", "projects", "ideas", "completed", cacheDir, stateDir} {
+		if i, err := os.Stat(path); err != nil || !i.IsDir() {
+			t.Fatal(path, err)
+		}
+	}
+}
+func TestBadReferences(t *testing.T) {
+	for _, line := range []string{"parent: ../a.md", "parent: /tmp/x", "parent: [aaaa]", "depends_on: [file.md]", "depends_on: [a/b]", "depends_on: abc", "depends_on: [null]", "key: ../../temp"} {
+		if _, err := parse([]byte("---\n" + line + "\n---\n")); err == nil {
+			t.Fatal(line)
+		}
+	}
+}
+func TestScanIdentity(t *testing.T) {
+	t.Chdir(t.TempDir())
+	putFile(t, "oneplan.yaml", "")
+	const path = "tasks/manual.md"
+	const original = "---\ntitle: Manual\n---\n"
+	putFile(t, path, original)
+	w := openStorage(t)
+	var id string
+	for k := range w.Docs {
+		id = k
+	}
+	w.Close()
+	w = openStorage(t)
+	if !shortID.MatchString(id) || w.Docs[id] == nil || !w.dirty(w.Docs[id]) {
+		t.Fatal(id, w.Docs)
+	}
+	expectFile(t, path, original)
+	putFile(t, path, "---\nid: abcd\nkey: A-1\n---\n")
+	if err := w.scan(); err != nil || w.ids["abcd"] != w.Docs["A-1"] {
+		t.Fatal(err, w.Docs)
+	}
+	for _, fields := range []string{"id: abcd", "id: bad", "key: A-1", "key: abcd"} {
+		putFile(t, "completed/copy.md", "---\n"+fields+"\n---\n")
+		if w.scan() == nil {
+			t.Fatal("accepted", fields)
+		}
+	}
+	if err := os.Remove("completed/copy.md"); err != nil {
 		t.Fatal(err)
 	}
-	if w.save(d) == nil {
-		t.Fatal("overwrote concurrent edit")
-	}
-	if err = os.Symlink(filepath.Join(dir, "other"), ".oneplan/tasks/bad.md"); err != nil {
+	if err := os.Symlink("manual.md", "tasks/link.md"); err != nil {
 		t.Fatal(err)
 	}
 	if w.scan() == nil {
 		t.Fatal("accepted symlink")
 	}
 }
-func TestLocalReferences(t *testing.T) {
-	for _, ref := range []string{"../../outside.md", "/tmp/outside.md", "../.state/hidden.md"} {
-		if validReference("tasks/a.md", ref) {
-			t.Fatal(ref)
-		}
-	}
-	if !validReference("tasks/sub/b.md", "../a.md") {
-		t.Fatal("valid relative reference rejected")
-	}
-}
-
-func TestLegacyAndCopiedID(t *testing.T) {
-	t.Chdir(t.TempDir())
-	if err := Init(); err != nil {
+func TestDirtyMetadata(t *testing.T) {
+	raw := []byte("---\nid: aaaa\nparent: null\nimportance: 1\ndepends_on: [bbbb]\n---\n")
+	task, err := parse(raw)
+	if err != nil {
 		t.Fatal(err)
 	}
-	const path = ".oneplan/tasks/old.md"
-	const original = "---\ntitle: Old\n---\n"
-	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
-		t.Fatal(err)
+	w := Workspace{}
+	d := &Document{Task: task, original: raw}
+	task["importance"] = float64(1)
+	task["depends_on"] = []string{"bbbb"}
+	if w.dirty(d) {
+		t.Fatal("equivalent metadata changed")
 	}
-	var id string
-	for range 2 {
-		w, err := Open()
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := text(w.Docs["tasks/old.md"].Task["oneplan_id"])
-		if !shortID.MatchString(got) || id != "" && got != id {
-			t.Fatal(got, id)
-		}
-		id = got
-		w.Close()
-	}
-	if b, err := os.ReadFile(path); err != nil || string(b) != original {
-		t.Fatal("read rewrote old file")
-	}
-	for _, p := range []string{path, ".oneplan/tasks/copy.md"} {
-		if err := os.WriteFile(p, []byte("---\noneplan_id: "+id+"\ntitle: Old\n---\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if w, err := Open(); err == nil {
-		w.Close()
-		t.Fatal("duplicate id accepted")
+	delete(task, "parent")
+	if !w.dirty(d) {
+		t.Fatal("missing parent differs from explicit null")
 	}
 }
