@@ -36,7 +36,7 @@ func run(t *testing.T, v View, args ...string) report {
 	root.SetOut(&buf)
 	root.SetArgs(args)
 	jsonOut := true
-	root.AddCommand(Commands(func() (View, error) { return v, nil }, &jsonOut)...)
+	root.AddCommand(Commands(func(string) (View, error) { return v, nil }, &jsonOut)...)
 	if err := root.Execute(); err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func Example() {
 	root := &cobra.Command{Use: "oneplan"}
 	root.SetOut(os.Stdout)
 	root.SetArgs([]string{"ready"})
-	root.AddCommand(Commands(func() (View, error) { return v, nil }, new(bool))...)
+	root.AddCommand(Commands(func(string) (View, error) { return v, nil }, new(bool))...)
 	if err := root.Execute(); err != nil {
 		panic(err)
 	}
