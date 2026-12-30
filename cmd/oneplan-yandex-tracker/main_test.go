@@ -490,7 +490,7 @@ func TestCardStatusAndAssignment(t *testing.T) {
 			case "/myself":
 				fmt.Fprint(w, `{"login":"alex","trackerUid":42,"cloudUid":"cloud"}`)
 			case "/issues/X-1":
-				fmt.Fprintf(w, `{"key":"X-1","summary":"test","version":1,"assignee":%s,"status":{"key":"onHold"},"statusType":%s,"resolution":{"key":"wontfix"}}`, tc.who, tc.typ)
+				fmt.Fprintf(w, `{"key":"X-1","summary":"test","version":1,"importance":"bad","assignee":%s,"status":{"key":"onHold"},"statusType":%s,"resolution":{"key":"wontfix"}}`, tc.who, tc.typ)
 			case "/issues/X-1/links":
 				fmt.Fprint(w, "[]")
 			default:
@@ -499,7 +499,7 @@ func TestCardStatusAndAssignment(t *testing.T) {
 		})
 		res, err := c.read(false, []string{"X-1"})
 		rec := res.Records["X-1"]
-		if err != nil || rec.Mine != tc.mine || rec.State != tc.state || rec.Task["status"] != "onHold" {
+		if err != nil || rec.Task["importance"] != "bad" || rec.Mine != tc.mine || rec.State != tc.state || rec.Task["status"] != "onHold" {
 			t.Error(tc, rec, err)
 		}
 	}

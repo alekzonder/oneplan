@@ -27,7 +27,7 @@ type issue struct {
 		Key string
 		ID  any
 	}
-	Importance *float64
+	Importance any
 	Project    json.RawMessage
 }
 
@@ -210,7 +210,7 @@ func (c *client) record(k string, i issue, me ref, cards map[string]issue) (modu
 		var p struct {
 			projectRef
 			Name       string
-			Importance *float64
+			Importance any
 			Version    json.Number
 		}
 		if _, err := c.do("GET", "/projects/"+url.PathEscape(id), nil, &p); err != nil {
@@ -221,7 +221,7 @@ func (c *client) record(k string, i issue, me ref, cards map[string]issue) (modu
 		}
 		r.Task = module.Task{"key": k, "type": "project", "title": p.Name}
 		if p.Importance != nil {
-			r.Task["importance"] = *p.Importance
+			r.Task["importance"] = p.Importance
 		}
 		r.Version = p.Version.String()
 		return r, nil
@@ -237,7 +237,7 @@ func (c *client) record(k string, i issue, me ref, cards map[string]issue) (modu
 	r.Version = i.Version.String()
 	r.Task = module.Task{"key": k, "title": i.Summary, "description": i.Description, "type": i.Type.Key, "priority": i.Priority.Key, "status": i.Status.Key}
 	if i.Importance != nil {
-		r.Task["importance"] = *i.Importance
+		r.Task["importance"] = i.Importance
 	}
 	if a := i.Assignee; a != nil {
 		if a.ID == "" {

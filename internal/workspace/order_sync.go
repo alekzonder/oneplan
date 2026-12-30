@@ -27,13 +27,13 @@ func (w *Workspace) ordered(local []string) ([]string, string) {
 	return remote, ""
 }
 
-func (w *Workspace) planOrder(local []string) {
-	remote, issue := w.ordered(local)
+func (w *Workspace) planOrder(local []string) error {
 	for _, k := range local {
 		if remoteGroup(Record{Task: w.Entries[k].Base}) != w.group(k) {
-			issue = "sync parent changes before reordering"
+			return fmt.Errorf("send the parent change for %s separately before moving siblings; keep the current importance for now", k)
 		}
 	}
+	remote, issue := w.ordered(local)
 	if issue == "" && (!w.Order.Independent || w.Fields["importance"] != "bidirectional") {
 		issue = "module cannot safely reorder selected tasks"
 	}
@@ -46,6 +46,7 @@ func (w *Workspace) planOrder(local []string) {
 			e.Target = &n
 		}
 	}
+	return nil
 }
 
 type orderState struct {
@@ -126,7 +127,7 @@ func (w *Workspace) syncOrder(group []string, explicit bool) error {
 	local := s.local
 	if !w.pulling {
 		if explicit && !s.conflict && len(local) > 1 {
-			w.planOrder(local)
+			return w.planOrder(local)
 		}
 		return nil
 	}
@@ -153,7 +154,7 @@ func (w *Workspace) syncOrder(group []string, explicit bool) error {
 		}
 		w.problem(group[0], fmt.Errorf("conflicting sibling order; resolve importance"))
 	} else if (explicit || replan) && len(local) > 1 {
-		w.planOrder(local)
+		return w.planOrder(local)
 	} else if !s.pending && s.changed {
 		remote, _ := w.ordered(local)
 		for i, k := range remote {
@@ -190,7 +191,9 @@ func (w *Workspace) resolveOrder(c Caller, k, side string) error {
 	}
 	slices.SortFunc(local, func(a, b string) int { return cmp.Compare(rank(w.Docs[a]), rank(w.Docs[b])) })
 	if side == "local" {
-		w.planOrder(local)
+		if err := w.planOrder(local); err != nil {
+			return err
+		}
 	} else {
 		remote, issue := w.ordered(local)
 		if issue != "" {
