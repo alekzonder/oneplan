@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -134,9 +135,11 @@ func (c *client) write(r module.Request, push bool) (res module.Response, err er
 	}
 	if roles, ok := r.Changes["projects"]; ok {
 		if r.Create || !strings.HasSuffix(c.base, "/v3") {
+			res.Rejected = true
 			return res, fmt.Errorf("project changes require a published issue and Tracker API v3")
 		}
 		if err := c.projectChange(r, key, roles, body); err != nil {
+			res.Rejected = errors.Is(err, module.ErrRejected)
 			return res, err
 		}
 	}
@@ -151,6 +154,7 @@ func (c *client) write(r module.Request, push bool) (res module.Response, err er
 	}
 	var saved ref
 	if _, err = c.do(method, path, body, &saved); err != nil {
+		res.Rejected = body["project"] != nil && rejectedProject(err)
 		return res, err
 	}
 	if !issueKey.MatchString(saved.Key) || !r.Create && saved.Key != key {
@@ -238,8 +242,14 @@ func sameProjects(a, b any) bool {
 
 func (c *client) projectChange(r module.Request, key string, roles any, body module.Task) error {
 	primary, secondary, err := module.ParseProjects(roles)
-	if err != nil || primary == 0 || len(secondary) >= 40 {
-		return fmt.Errorf("projects require a primary and at most 39 secondary projects")
+	if err != nil {
+		return err
+	}
+	if primary == 0 {
+		return fmt.Errorf("%w: Tracker writes without a primary project are unsupported", module.ErrRejected)
+	}
+	if len(secondary) >= 40 {
+		return fmt.Errorf("%w: at most 39 secondary projects", module.ErrRejected)
 	}
 	current, err := c.record(key, issue{}, ref{}, nil)
 	if err != nil {
@@ -255,13 +265,22 @@ func (c *client) projectChange(r module.Request, key string, roles any, body mod
 	if current.Version != r.Version || !sameProjects(actual, r.Before["projects"]) {
 		return fmt.Errorf("project membership or version changed")
 	}
-	patch := module.Task{"secondary": secondary}
-	if previous, _ := module.Projects(actual); primary != previous {
+	patch := module.Task{}
+	previous, others := module.Projects(actual)
+	if !slices.Equal(others, secondary) {
+		patch["secondary"] = secondary
+	}
+	if primary != previous {
 		if len(current.Children) > 0 {
-			return fmt.Errorf("changing primary project may also change child issues")
+			return fmt.Errorf("%w: changing primary project may also change child issues", module.ErrRejected)
 		}
 		patch["primary"] = primary
 	}
 	body["project"] = patch
 	return nil
+}
+
+func rejectedProject(err error) bool {
+	code, ok := errors.AsType[apiError](err)
+	return ok && (code == 400 || code == 403 || code == 422)
 }

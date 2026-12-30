@@ -17,7 +17,7 @@ import (
 
 var description = module.Description{
 	Order: &module.Order{Min: 0, Max: 110, Descending: true, Independent: true},
-	Name:  "yandex-tracker", Capabilities: []string{"pull", "get", "validate", "push"},
+	Name:  "yandex-tracker", Capabilities: []string{"pull", "get", "validate", "push", "cache"},
 	ParamsSchema: json.RawMessage(`{
  "type":"object","additionalProperties":false,
  "required":["api_url","token","organization","queries"],
@@ -39,9 +39,11 @@ var description = module.Description{
 }
 
 type client struct {
-	base   string
-	http   *http.Client
-	params module.Task
+	base    string
+	http    *http.Client
+	params  module.Task
+	cache   json.RawMessage
+	refresh bool
 }
 
 func newClient(params module.Task) (*client, error) {
@@ -80,6 +82,7 @@ func main() {
 			return module.Response{}, err
 		}
 		if op == "pull" || op == "get" {
+			c.cache, c.refresh = r.Cache, r.RefreshCache
 			return c.read(op == "pull", r.Keys)
 		}
 		return c.write(r, op == "push")

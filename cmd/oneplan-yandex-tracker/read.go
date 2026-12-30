@@ -14,8 +14,8 @@ import (
 )
 
 type ref struct {
-	Key, ID, CloudUID string
-	TrackerUID        json.Number
+	Key, ID, CloudUID, Login string
+	TrackerUID               json.Number
 }
 type issue struct {
 	Key, Summary, Description, ResolvedAt string
@@ -23,8 +23,12 @@ type issue struct {
 	Version                               json.Number
 	Status, Type, Priority, Parent        ref
 	Assignee                              *ref
-	Importance                            *float64
-	Project                               json.RawMessage
+	StatusType                            *struct {
+		Key string
+		ID  any
+	}
+	Importance *float64
+	Project    json.RawMessage
 }
 
 func (c *client) search(query string, found map[string]issue) error {
@@ -77,14 +81,6 @@ func (c *client) read(pull bool, keys []string) (res module.Response, err error)
 	if _, err = c.do("GET", "/myself", nil, &me); err != nil {
 		return res, err
 	}
-	var statuses []struct{ Key, Type string }
-	if _, err = c.do("GET", "/statuses", nil, &statuses); err != nil {
-		return res, err
-	}
-	states := map[string]string{}
-	for _, s := range statuses {
-		states[s.Key] = map[string]string{"new": "open", "inProgress": "in_progress", "done": "closed"}[s.Type]
-	}
 	found := map[string]issue{}
 	if pull {
 		for _, q := range module.Strings(c.params["queries"]) {
@@ -96,10 +92,14 @@ func (c *client) read(pull bool, keys []string) (res module.Response, err error)
 			keys = append(keys, k)
 		}
 	}
-	return res, c.expand(&res, keys, found, me, states, pull)
+	cards := map[string]issue{}
+	if err = c.expand(&res, keys, found, me, cards, pull); err != nil {
+		return res, err
+	}
+	return res, c.resolve(&res, cards)
 }
 
-func (c *client) expand(res *module.Response, keys []string, found map[string]issue, me ref, states map[string]string, pull bool) error {
+func (c *client) expand(res *module.Response, keys []string, found map[string]issue, me ref, cards map[string]issue, pull bool) error {
 	descendants := map[string]bool{}
 	for len(keys) > 0 {
 		k := keys[0]
@@ -114,7 +114,7 @@ func (c *client) expand(res *module.Response, keys []string, found map[string]is
 			}
 		} else {
 			var err error
-			rec, err = c.record(k, found[k], me, states)
+			rec, err = c.record(k, found[k], me, cards)
 			switch {
 			case errors.Is(err, apiError(403)):
 				res.Missing[k] = "forbidden"
@@ -149,16 +149,15 @@ func (c *client) expand(res *module.Response, keys []string, found map[string]is
 }
 
 type projectRef struct {
-	ID      any
+	ID      json.RawMessage
 	ShortID json.Number
 }
 
 func (p projectRef) number() (int, error) {
-	id := p.ShortID.String()
-	if id == "" {
-		id = module.Text(p.ID)
+	if p.ShortID == "" && json.Unmarshal(p.ID, &p.ShortID) != nil {
+		return 0, fmt.Errorf("invalid project ID")
 	}
-	n, err := strconv.Atoi(id)
+	n, err := strconv.Atoi(p.ShortID.String())
 	if err != nil || n <= 0 {
 		return 0, fmt.Errorf("invalid project shortId")
 	}
@@ -170,8 +169,10 @@ func readProjects(data json.RawMessage) (map[string]any, error) {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return nil, fmt.Errorf("invalid project data")
 	}
-	if len(fields) != 0 && fields["primary"] == nil && fields["secondary"] == nil {
-		return nil, fmt.Errorf("unknown project format")
+	for name := range fields {
+		if name != "primary" && name != "secondary" {
+			return nil, fmt.Errorf("unknown project format")
+		}
 	}
 	var primary int
 	if raw := fields["primary"]; raw != nil && string(raw) != "null" {
@@ -197,13 +198,13 @@ func readProjects(data json.RawMessage) (map[string]any, error) {
 		}
 		secondary = append(secondary, id)
 	}
-	if primary == 0 && len(secondary) > 0 {
+	if fields["primary"] == nil && len(secondary) > 0 {
 		return nil, fmt.Errorf("missing primary project")
 	}
 	return module.ProjectRoles(primary, secondary), nil
 }
 
-func (c *client) record(k string, i issue, me ref, states map[string]string) (module.Record, error) {
+func (c *client) record(k string, i issue, me ref, cards map[string]issue) (module.Record, error) {
 	r := module.Record{Selected: i.Key != "", State: "unknown"}
 	if id, ok := strings.CutPrefix(k, "project:"); ok {
 		var p struct {
@@ -234,21 +235,6 @@ func (c *client) record(k string, i issue, me ref, states map[string]string) (mo
 		return r, fmt.Errorf("incomplete or renamed issue")
 	}
 	r.Version = i.Version.String()
-	if state := states[i.Status.Key]; state != "" {
-		r.State = state
-		if state == "closed" {
-			switch strings.ToLower(i.Resolution.Key) {
-			case "cancelled", "canceled", "wontfix", "duplicate", "invalid":
-				r.State = "cancelled"
-			}
-			for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05-0700"} {
-				if t, err := time.Parse(layout, i.ResolvedAt); err == nil {
-					r.CompletedAt = t.UTC().Format(time.RFC3339Nano)
-					break
-				}
-			}
-		}
-	}
 	r.Task = module.Task{"key": k, "title": i.Summary, "description": i.Description, "type": i.Type.Key, "priority": i.Priority.Key, "status": i.Status.Key}
 	if i.Importance != nil {
 		r.Task["importance"] = *i.Importance
@@ -258,7 +244,7 @@ func (c *client) record(k string, i issue, me ref, states map[string]string) (mo
 			return r, fmt.Errorf("missing assignee ID")
 		}
 		r.Task["assignee"] = a.ID
-		r.Mine = a.ID == me.TrackerUID.String() || a.CloudUID != "" && a.CloudUID == me.CloudUID
+		r.Mine = a.ID == me.Login || a.ID == me.TrackerUID.String() || a.CloudUID != "" && a.CloudUID == me.CloudUID
 	}
 	if i.Parent.Key != "" {
 		r.Task["parent"] = i.Parent.Key
@@ -271,6 +257,9 @@ func (c *client) record(k string, i issue, me ref, states map[string]string) (mo
 		r.Task["projects"] = roles
 	}
 	err := c.links(k, &r)
+	if err == nil && cards != nil {
+		cards[k] = i
+	}
 	return r, err
 }
 
@@ -332,4 +321,24 @@ func (c *client) links(k string, r *module.Record) error {
 
 func isDependency(label string) bool {
 	return strings.EqualFold(label, "depends on") || strings.EqualFold(label, "зависит от")
+}
+
+func applyState(r *module.Record, i issue, state string) {
+	if state == "" {
+		return
+	}
+	r.State = state
+	if state != "closed" {
+		return
+	}
+	switch strings.ToLower(i.Resolution.Key) {
+	case "cancelled", "canceled", "wontfix", "duplicate", "invalid":
+		r.State = "cancelled"
+	}
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05-0700"} {
+		if t, err := time.Parse(layout, i.ResolvedAt); err == nil {
+			r.CompletedAt = t.UTC().Format(time.RFC3339Nano)
+			break
+		}
+	}
 }
