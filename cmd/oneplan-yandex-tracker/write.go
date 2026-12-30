@@ -97,7 +97,7 @@ func (c *client) fields(r module.Request) (module.Task, error) {
 			}
 			if v != nil {
 				n, err := strconv.Atoi(module.Text(v))
-				if err != nil || n < 0 || n > 110 {
+				if err != nil || n < description.Order.Min || n > description.Order.Max {
 					return nil, fmt.Errorf("invalid importance")
 				}
 				v = n

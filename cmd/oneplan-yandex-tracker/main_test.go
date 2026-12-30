@@ -37,7 +37,7 @@ func TestPull(t *testing.T) {
 		case "/issues/X-1/links":
 			fmt.Fprint(w, `[{"id":"7","type":{"id":"dependent","inward":"depends on"},"direction":"inward","object":{"key":"X-3"}},{"id":"9","type":{"id":"dependent"},"direction":"outward","object":{"key":"X-4"}}]`)
 		case "/issues/X-3":
-			fmt.Fprint(w, `{"key":"X-3","summary":"ctx","version":2,"status":{"key":"done"},"parent":{"key":"X-1"},"project":{"primary":{"id":"4"}}}`)
+			fmt.Fprint(w, `{"key":"X-3","summary":"ctx","resolvedAt":"2024-01-01T01:00:00.000+0300","version":2,"status":{"key":"done"},"parent":{"key":"X-1"},"project":{"primary":{"id":"4"}}}`)
 		case "/issues/X-2/links", "/issues/X-3/links":
 			fmt.Fprint(w, "[]")
 		case "/projects/4":
@@ -56,6 +56,9 @@ func TestPull(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, b, ctx := res.Records["X-1"], res.Records["X-2"], res.Records["X-3"]
+	if ctx.CompletedAt != "2023-12-31T22:00:00Z" {
+		t.Fatal(ctx)
+	}
 	if len(res.Records) != 4 || !a.Mine || !a.Selected || !b.Selected || a.Links["X-3"] != "7" || ctx.Selected || ctx.State != "closed" || a.State != "open" || len(res.Missing) != 2 || res.Missing["X-5"] == res.Missing["X-6"] {
 		t.Fatal(res)
 	}

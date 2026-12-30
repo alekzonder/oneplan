@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/alekzonder/oneplan/pkg/module"
 )
@@ -17,12 +18,13 @@ type ref struct {
 	TrackerUID        json.Number
 }
 type issue struct {
-	Key, Summary, Description      string
-	Version                        json.Number
-	Status, Type, Priority, Parent ref
-	Assignee                       *ref
-	Importance                     *float64
-	Project                        struct {
+	Key, Summary, Description, ResolvedAt string
+	Resolution                            ref
+	Version                               json.Number
+	Status, Type, Priority, Parent        ref
+	Assignee                              *ref
+	Importance                            *float64
+	Project                               struct {
 		Primary   ref
 		Secondary []ref
 	}
@@ -155,6 +157,18 @@ func (c *client) record(k string, i issue, me ref, states map[string]string) (mo
 	r.Version = i.Version.String()
 	if state := states[i.Status.Key]; state != "" {
 		r.State = state
+		if state == "closed" {
+			switch strings.ToLower(i.Resolution.Key) {
+			case "cancelled", "canceled", "wontfix", "duplicate", "invalid":
+				r.State = "cancelled"
+			}
+			for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05-0700"} {
+				if t, err := time.Parse(layout, i.ResolvedAt); err == nil {
+					r.CompletedAt = t.UTC().Format(time.RFC3339Nano)
+					break
+				}
+			}
+		}
 	}
 	r.Task = module.Task{"key": k, "title": i.Summary, "description": i.Description, "type": i.Type.Key, "priority": i.Priority.Key, "status": i.Status.Key}
 	if i.Importance != nil {

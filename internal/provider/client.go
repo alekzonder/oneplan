@@ -34,7 +34,7 @@ func Open(data []byte) (*Client, error) {
 		Params map[string]any
 	}
 	if yaml.Unmarshal(data, &cfg) != nil || !nameRE.MatchString(cfg.Module) {
-		return nil, errors.New("invalid config.yaml")
+		return nil, errors.New("invalid oneplan.yaml")
 	}
 	dir, err := Dir()
 	if err != nil {
@@ -53,6 +53,9 @@ func Open(data []byte) (*Client, error) {
 	}
 	if c.Desc.Protocol != module.ProtocolVersion || c.Desc.Name != cfg.Module || len(c.Desc.Fields) == 0 {
 		return nil, errors.New("incompatible module description")
+	}
+	if o := c.Desc.Order; o != nil && (o.Min > o.Max || c.Desc.Fields["importance"] == "") {
+		return nil, errors.New("invalid importance scale")
 	}
 	for _, mode := range c.Desc.Fields {
 		switch mode {
