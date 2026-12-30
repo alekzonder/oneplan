@@ -58,25 +58,31 @@ func TestUnavailableParentAndBlocker(t *testing.T) {
 
 func TestProjectRoleEdits(t *testing.T) {
 	for _, test := range []struct {
-		op              string
-		id, replacement int
-		want            any
+		op        string
+		id        int
+		secondary bool
+		want      any
 	}{
-		{"add", 42, 0, module.ProjectRoles(10, []int{20, 42})},
-		{"add", 20, 0, module.ProjectRoles(10, []int{20})},
-		{"primary", 20, 0, module.ProjectRoles(20, []int{10})},
-		{"remove", 10, 20, module.ProjectRoles(20, nil)},
-		{"remove", 20, 0, module.ProjectRoles(10, nil)},
+		{"add", 42, true, module.ProjectRoles(10, []int{20, 42})},
+		{"add", 20, true, module.ProjectRoles(10, []int{20})},
+		{"add", 10, true, module.ProjectRoles(10, []int{20})},
+		{"set", 20, false, module.ProjectRoles(20, nil)},
+		{"set", 42, false, module.ProjectRoles(42, []int{20})},
+		{"remove", 10, false, module.ProjectRoles(0, []int{20})},
+		{"remove", 20, false, module.ProjectRoles(10, []int{20})},
+		{"remove", 10, true, module.ProjectRoles(10, []int{20})},
+		{"remove", 20, true, module.ProjectRoles(10, nil)},
 	} {
-		got, err := editRoles(module.ProjectRoles(10, []int{20}), test.op, test.id, test.replacement)
-		if err != nil || !equal(got, test.want) {
-			t.Fatal(test, got, err)
+		got := module.ProjectRoles(10, []int{20})
+		for range 2 {
+			var err error
+			got, err = editRoles(got, test.op, test.id, test.secondary)
+			if err != nil || !equal(got, test.want) {
+				t.Fatal(test, got, err)
+			}
 		}
 	}
-	if _, err := editRoles(module.ProjectRoles(10, nil), "remove", 10, 0); err == nil {
-		t.Fatal("removed primary without replacement")
-	}
-	if got, err := editRoles(module.ProjectRoles(0, nil), "add", 42, 0); err != nil || !equal(got, module.ProjectRoles(42, nil)) {
+	if got, err := editRoles(module.ProjectRoles(0, nil), "add", 42, true); err != nil || !equal(got, module.ProjectRoles(0, []int{42})) {
 		t.Fatal(got, err)
 	}
 }
