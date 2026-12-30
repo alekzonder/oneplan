@@ -255,3 +255,21 @@ func TestGraphUnknownAndInheritedCycle(t *testing.T) {
 		}
 	}
 }
+func TestProjectTreeAndLegacyRank(t *testing.T) {
+	v := snapshot()
+	v.Remote["project:7"] = module.Record{Task: module.Task{"key": "project:7", "type": "project", "importance": 98}}
+	v.add("OLD", "", 100)
+	v.add("NEW", "", 99)
+	v.Local["OLD"]["tracker"] = "https://tracker.yandex.ru/OLD"
+	for _, task := range []module.Task{v.Local["OLD"], v.Remote["OLD"].Task} {
+		task["projects"] = []string{"project:7"}
+	}
+	rows := run(t, v, "tree", "project:7").Tasks
+	if len(rows) != 2 || rows[1].Depth != 1 || rows[1].Parent != "" {
+		t.Fatal(rows)
+	}
+	expectReady(t, v, "NEW", "OLD")
+	if len(run(t, v, "explain", "OLD").Tasks[0].Warnings) == 0 {
+		t.Fatal("missing legacy rank warning")
+	}
+}

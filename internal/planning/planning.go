@@ -196,7 +196,10 @@ func (v View) rank(item *row) {
 			item.Warnings = append(item.Warnings, "unknown importance on "+k)
 			known = false
 		}
-		if k == item.Key && rank >= 100 && rank <= 110 {
+		if rank == 100 && (v.Local[k]["tracker"] != nil || v.Local[k]["planner_status"] != nil) {
+			item.Warnings = append(item.Warnings, "ambiguous legacy importance 100 on "+k)
+			known = false
+		} else if k == item.Key && rank >= 100 && rank <= 110 {
 			item.boost = rank
 		}
 		ranks = append(ranks, rank)

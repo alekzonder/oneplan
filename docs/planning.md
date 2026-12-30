@@ -57,3 +57,11 @@ oneplan explain TASK-7 --json
 ```
 
 These commands read local data. Publish a chosen draft explicitly with `oneplan publish tasks/example.md`. Use `oneplan sync` for subsequent changes to published tasks. Sync leaves unpublished drafts local.
+
+## Project context and older plans
+
+A root task with exactly one known project appears beneath that project
+in the tree. Its actual parent field stays unchanged. Multiple memberships
+are reported as ambiguous. Older documents with `tracker` or
+`planner_status` and rank 100 receive a warning and no automatic blocker
+boost. Review the intended importance before assigning the task.
