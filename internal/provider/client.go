@@ -133,6 +133,17 @@ func (c *Client) Call(op string, r module.Request) (module.Response, error) {
 			return out, errors.New("empty module response")
 		}
 		for k, rec := range out.Records {
+			if rec.Task["type"] != "project" {
+				_, body := rec.Task["description"].(string)
+				if rec.Version == "" || module.Text(rec.Task["title"]) == "" || !body {
+					return out, errors.New("incomplete module record")
+				}
+				if deps, ok := rec.Task["depends_on"]; ok {
+					if _, valid := deps.([]any); !valid {
+						return out, errors.New("invalid links")
+					}
+				}
+			}
 			if rec.Task["key"] != k || k == "" {
 				return out, errors.New("invalid record key")
 			}

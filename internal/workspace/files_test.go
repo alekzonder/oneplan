@@ -1,0 +1,40 @@
+package workspace
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestFiles(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := Init(); err != nil {
+		t.Fatal(err)
+	}
+	file := ".oneplan/tasks/old.md"
+	if err := os.WriteFile(file, []byte("---\ntracker: https://tracker.yandex.ru/A-1\nplanner_status: READY\ncustom: hi\n---\n# Title\nBody\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	d := w.Docs["A-1"]
+	if d == nil || d.Task["planning_status"] != "ready" {
+		t.Fatal(d)
+	}
+	if err = os.WriteFile(file, []byte("new"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if w.save(d) == nil {
+		t.Fatal("overwrote concurrent edit")
+	}
+	if err = os.Symlink(filepath.Join(dir, "other"), ".oneplan/tasks/bad.md"); err != nil {
+		t.Fatal(err)
+	}
+	if w.scan() == nil {
+		t.Fatal("accepted symlink")
+	}
+}
