@@ -51,6 +51,9 @@ func Commands(load func(name string) (View, error), jsonOutput *bool) []*cobra.C
 			if resolved := v.Aliases[key]; resolved != "" {
 				key = resolved
 			}
+			if err := v.mode(cmd); err != nil {
+				return err
+			}
 			result, err := v.query(name, key, opts)
 			if err != nil {
 				return err
@@ -90,7 +93,7 @@ func Commands(load func(name string) (View, error), jsonOutput *bool) []*cobra.C
 	chain.Flags().BoolVar(&opts.reverse, "reverse", false, "Follow tasks waiting on this blocker")
 	dep := &cobra.Command{Use: "dep", Short: "Inspect or edit dependencies"}
 	dep.AddCommand(command("list [task]", "List effective blockers"), chain, command("cycles", "Show dependency and hierarchy cycles"))
-	return []*cobra.Command{
+	commands := []*cobra.Command{
 		command("overview", "Count tasks by planning status"),
 		list,
 		command("show <task>", "Read a document"),
@@ -101,6 +104,17 @@ func Commands(load func(name string) (View, error), jsonOutput *bool) []*cobra.C
 		command("blocked", "Explain exclusions from the queue"),
 		command("explain <task>", "Explain readiness and priority"),
 	}
+	for _, cmd := range commands {
+		if slices.Contains([]string{"ready", "blocked", "graph", "explain"}, cmd.Name()) {
+			f := cmd.Flags()
+			f.Bool("published", false, "Use the saved selection without drafts")
+			f.Bool("all", false, "Use local tasks including drafts")
+			f.String("project", "", "Use published members of this project")
+			cmd.MarkFlagsMutuallyExclusive("all", "published")
+			cmd.MarkFlagsMutuallyExclusive("all", "project")
+		}
+	}
+	return commands
 }
 
 func (v View) merged(tracker bool) map[string]module.Task {
@@ -119,10 +133,15 @@ func (v View) merged(tracker bool) map[string]module.Task {
 
 func (v View) query(name, key string, opts options) (report, error) {
 	out := report{Snapshot: v.Time, Tasks: []row{}}
-	tasks := v.merged(opts.tracker)
+	tasks := v.merged(opts.tracker || v.published())
+	v.positions = v.externalPositions()
 	parents := v.children()
 	if slices.Contains([]string{"ready", "blocked", "list", "show"}, name) {
 		tasks = v.Local
+	}
+	if name == "explain" && (v.Local[key] != nil || v.Remote[key].Task != nil || v.Missing[key] != "") {
+		out.Tasks = append(out.Tasks, v.assess(key, parents))
+		return out, nil
 	}
 	if key != "" && tasks[key] == nil {
 		return out, fmt.Errorf("unknown task %q", key)
@@ -145,6 +164,18 @@ func (v View) query(name, key string, opts options) (report, error) {
 		out.Tasks = v.tree(tasks, key, name == "dep tree", opts)
 		return out, nil
 	}
+	out.Tasks = v.rows(name, key, opts, tasks, parents)
+	if name == "ready" || name == "list" {
+		slices.SortFunc(out.Tasks, compare)
+		if opts.limit > 0 {
+			out.Tasks = out.Tasks[:min(opts.limit, len(out.Tasks))]
+		}
+	}
+	return out, nil
+}
+
+func (v View) rows(name, key string, opts options, tasks map[string]module.Task, parents map[string]children) []row {
+	rows := []row{}
 	for _, k := range slices.Sorted(maps.Keys(tasks)) {
 		if key != "" && k != key {
 			continue
@@ -162,19 +193,13 @@ func (v View) query(name, key string, opts options) (report, error) {
 				continue
 			}
 		case "ready", "blocked":
-			if item.Ready != (name == "ready") {
+			if item.Context || item.Ready != (name == "ready") {
 				continue
 			}
 		}
-		out.Tasks = append(out.Tasks, item)
+		rows = append(rows, item)
 	}
-	if name == "ready" || name == "list" {
-		slices.SortFunc(out.Tasks, compare)
-		if opts.limit > 0 {
-			out.Tasks = out.Tasks[:min(opts.limit, len(out.Tasks))]
-		}
-	}
-	return out, nil
+	return rows
 }
 
 func (v View) archived(item row) bool {
@@ -186,7 +211,7 @@ func (v View) archived(item row) bool {
 }
 
 func (v View) needsReview(item *row) bool {
-	issues := slices.Clone(item.Warnings)
+	issues := append(slices.Clone(item.Warnings), item.issues...)
 	if conflict := v.Conflicts[item.Key]; conflict != "" {
 		issues = append(issues, "Sync conflict: "+conflict)
 	}
@@ -227,8 +252,8 @@ func (v View) tree(tasks map[string]module.Task, key string, dependencies bool, 
 			continue
 		}
 		p := parent(tasks[k])
-		if projects := module.Strings(tasks[k]["projects"]); p == "" && len(projects) == 1 {
-			p = projects[0]
+		if p == "" {
+			p = projectKey(tasks[k])
 		}
 		if tasks[p] == nil {
 			p = ""
@@ -256,7 +281,7 @@ func (v View) tree(tasks map[string]module.Task, key string, dependencies bool, 
 		seen[k] = true
 		task := tasks[k]
 		r := v.Remote[k]
-		item := row{ID: module.Text(v.Local[k]["id"]), Key: k, Depth: depth, Parent: parent(task), Title: module.Text(task["title"]), State: r.State, Context: !r.Selected && (opts.tracker || v.Local[k] == nil)}
+		item := row{ID: module.Text(v.Local[k]["id"]), Key: k, Depth: depth, Parent: parent(task), Title: module.Text(task["title"]), State: r.State, draft: v.draft(k), Context: !r.Selected && !r.Descendant && (opts.tracker || v.Local[k] == nil)}
 		if !opts.tracker {
 			item.Planning = module.Text(task["planning_status"])
 			item.State = v.execution(k)

@@ -3,9 +3,9 @@ package planning
 
 import (
 	"cmp"
+	"encoding/json"
 	"maps"
 	"slices"
-	"strconv"
 
 	"github.com/alekzonder/oneplan/pkg/module"
 )
@@ -13,6 +13,10 @@ import (
 type Change struct{ From, To string }
 
 type View struct {
+	Config    Config
+	Missing   map[string]string
+	Order     *module.Order
+	positions map[string]int
 	Layout    map[string]Change
 	Aliases   map[string]string
 	Local     map[string]module.Task
@@ -23,24 +27,42 @@ type View struct {
 }
 
 type row struct {
-	waits    map[int]string
-	issues   []string
-	ID       string      `json:"id,omitempty"`
-	Key      string      `json:"key"`
-	Title    string      `json:"title"`
-	State    string      `json:"state,omitempty"`
-	Planning string      `json:"planning_status,omitempty"`
-	Context  bool        `json:"context,omitempty"`
-	Ready    bool        `json:"ready"`
-	Path     []int       `json:"path,omitempty"`
-	Projects []string    `json:"projects,omitempty"`
-	Reasons  []string    `json:"reasons,omitempty"`
-	Warnings []string    `json:"warnings,omitempty"`
-	Depends  []string    `json:"depends_on,omitempty"`
-	Parent   string      `json:"parent,omitempty"`
-	Depth    int         `json:"depth,omitempty"`
-	Stage    int         `json:"stage,omitempty"`
-	Task     module.Task `json:"task,omitempty"`
+	draft            bool
+	waits            map[int]string
+	issues           []string
+	ID               string         `json:"id"`
+	Key              string         `json:"key"`
+	Title            string         `json:"title"`
+	State            string         `json:"state,omitempty"`
+	Planning         string         `json:"planning_status,omitempty"`
+	Context          bool           `json:"context,omitempty"`
+	Ready            bool           `json:"ready"`
+	Path             []int          `json:"path,omitempty"`
+	Projects         map[string]any `json:"projects,omitempty"`
+	AncestorProjects []int          `json:"ancestor_projects"`
+	Reasons          []string       `json:"reasons,omitempty"`
+	Warnings         []string       `json:"warnings,omitempty"`
+	Depends          []string       `json:"depends_on,omitempty"`
+	Parent           string         `json:"parent,omitempty"`
+	Depth            int            `json:"depth,omitempty"`
+	Stage            int            `json:"stage,omitempty"`
+	Task             module.Task    `json:"task,omitempty"`
+}
+
+func (r row) MarshalJSON() ([]byte, error) {
+	type fields row
+	var id, key *string
+	if r.ID != "" {
+		id = &r.ID
+	}
+	if !r.draft {
+		key = &r.Key
+	}
+	return json.Marshal(struct {
+		fields
+		ID  *string `json:"id"`
+		Key *string `json:"key"`
+	}{fields(r), id, key})
 }
 
 func parent(t module.Task) string { return module.Text(t["parent"]) }
@@ -88,7 +110,10 @@ func (v View) draft(k string) bool {
 }
 
 func (v View) execution(k string) string {
-	if v.draft(k) {
+	if v.Missing[k] != "" {
+		return "unknown"
+	}
+	if v.draft(k) && !v.published() {
 		switch status := module.Text(v.Local[k]["status"]); status {
 		case "open", "in_progress", "done", "cancelled":
 			return status
@@ -119,6 +144,9 @@ func (v View) children() map[string]children {
 			add(k, child)
 		}
 	}
+	if v.published() {
+		return out
+	}
 	for k, t := range v.Local {
 		add(parent(t), k)
 	}
@@ -128,18 +156,25 @@ func (v View) children() map[string]children {
 func (v View) assess(key string, parents map[string]children) row {
 	l := v.Local[key]
 	r, ok := v.Remote[key]
-	item := row{ID: module.Text(l["id"]), Key: key, Title: module.Text(l["title"]), State: v.execution(key), Planning: module.Text(l["planning_status"]), Parent: parent(l)}
-	if l == nil {
-		item.Title = module.Text(r.Task["title"])
-		item.Parent = parent(r.Task)
-		item.Context = !r.Selected
+	task := v.task(key)
+	item := row{ID: module.Text(l["id"]), Key: key, draft: v.draft(key), Title: module.Text(task["title"]), State: v.execution(key), Planning: module.Text(l["planning_status"]), Parent: parent(task)}
+	if task == nil {
+		item.Title = module.Text(l["title"])
+	}
+	if reason := v.exclusion(key); reason != "" {
+		item.Context = true
+		item.Reasons = append(item.Reasons, reason)
+	} else if l == nil {
+		item.Context = true
 		item.Reasons = append(item.Reasons, "missing document")
+	} else if !item.draft && !r.Selected && !r.Descendant {
+		item.Reasons = append(item.Reasons, "outside snapshot selection")
 	}
 	if item.Planning != "ready" {
 		item.Reasons = append(item.Reasons, "planning_status is not ready")
 	}
-	if !v.draft(key) && (!ok || !r.Selected) {
-		item.Reasons = append(item.Reasons, "outside snapshot selection")
+	for _, child := range r.Children {
+		item.unavailable(v.Missing, "child", child)
 	}
 	if item.State != "open" {
 		item.Reasons = append(item.Reasons, "execution state is not open")
@@ -182,6 +217,16 @@ func validLinks(task module.Task) bool {
 	}
 }
 
+func (item *row) unavailable(missing map[string]string, role, key string) bool {
+	if reason := missing[key]; reason != "" {
+		msg := "unavailable " + role + " " + key + " (" + reason + ")"
+		item.Reasons = append(item.Reasons, msg)
+		item.issues = append(item.issues, msg)
+		return true
+	}
+	return false
+}
+
 func (v View) blockers(item *row) {
 	seen := map[string]bool{}
 	active := map[string]bool{}
@@ -198,6 +243,17 @@ func (v View) blockers(item *row) {
 		active[k] = true
 		r, ok := v.Remote[k]
 		l := v.Local[k]
+		role := "parent"
+		if k == item.Key {
+			role = "task"
+		}
+		if item.unavailable(v.Missing, role, k) {
+			active[k] = false
+			return
+		}
+		if v.published() {
+			l = nil
+		}
 		if k != item.Key && !v.draft(k) && (!ok || r.Task == nil) {
 			item.Reasons = append(item.Reasons, "unknown parent "+k)
 		}
@@ -218,14 +274,7 @@ func (v View) blockers(item *row) {
 				}
 				links[dep] = true
 				item.Depends = append(item.Depends, dep)
-				state := v.execution(dep)
-				if state != "closed" && state != "done" || v.Conflicts[dep] != "" {
-					if item.waits == nil {
-						item.waits = map[int]string{}
-					}
-					item.waits[len(item.Reasons)] = dep
-					item.Reasons = append(item.Reasons, k+" waits for "+dep+" ("+state+")")
-				}
+				v.dependency(item, k, dep)
 			}
 			visit(parent(task))
 		}
@@ -235,47 +284,17 @@ func (v View) blockers(item *row) {
 	slices.Sort(item.Depends)
 }
 
-func (v View) rank(item *row) {
-	var ranks []int
-	seen := map[string]bool{}
-	projects := map[string]bool{}
-	known := true
-	for k := item.Key; k != "" && !seen[k]; {
-		seen[k] = true
-		task := v.Local[k]
-		if task == nil {
-			task = v.Remote[k].Task
-		}
-		rank, err := strconv.Atoi(module.Text(task["importance"]))
-		if err != nil || rank < 1 {
-			item.Warnings = append(item.Warnings, "unknown importance on "+k)
-			known = false
-		}
-		ranks = append(ranks, rank)
-		memberships := task["projects"]
-		if memberships == nil {
-			memberships = v.Remote[k].Task["projects"]
-		}
-		for _, project := range module.Strings(memberships) {
-			projects[project] = true
-		}
-		k = parent(task)
-		if k == "" && len(projects) == 1 {
-			for project := range projects {
-				if !seen[project] {
-					k = project
-				}
-			}
-		}
-	}
-	item.Projects = slices.Sorted(maps.Keys(projects))
-	if len(projects) > 1 {
-		item.Warnings = append(item.Warnings, "ambiguous project path")
+func (v View) dependency(item *row, k, dep string) {
+	if item.unavailable(v.Missing, "dependency", dep) {
 		return
 	}
-	if known {
-		slices.Reverse(ranks)
-		item.Path = ranks
+	state := v.execution(dep)
+	if state != "closed" && state != "done" || v.Conflicts[dep] != "" {
+		if item.waits == nil {
+			item.waits = map[int]string{}
+		}
+		item.waits[len(item.Reasons)] = dep
+		item.Reasons = append(item.Reasons, k+" waits for "+dep+" ("+state+")")
 	}
 }
 

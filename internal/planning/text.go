@@ -14,19 +14,16 @@ import (
 )
 
 func (v View) reference(k string) row {
-	t := v.Local[k]
-	if t == nil {
-		t = v.Remote[k].Task
-	}
-	return row{Key: k, ID: module.Text(t["id"]), Title: module.Text(t["title"]), Parent: parent(t), State: v.execution(k)}
+	t := v.task(k)
+	return row{Key: k, ID: module.Text(v.Local[k]["id"]), Title: module.Text(t["title"]), Parent: parent(t), State: v.execution(k)}
 }
 
 func (v View) location(item row) string {
 	var names []string
 	seen := map[string]bool{item.Key: true}
 	k := item.Parent
-	if k == "" && len(item.Projects) == 1 {
-		k = item.Projects[0]
+	if k == "" {
+		k = projectKey(v.task(item.Key))
 	}
 	for k != "" && !seen[k] {
 		seen[k] = true
