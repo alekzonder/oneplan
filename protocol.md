@@ -12,16 +12,22 @@ secrets out of both streams. Only install [trusted modules](/installation).
 Run this from the checkout to inspect the bundled provider without a token.
 
 ```console
-$ go run ./cmd/oneplan-yandex-tracker describe | jq '{name, protocol, capabilities}'
+$ go run ./cmd/oneplan-yandex-tracker describe | jq '{name, protocol, capabilities, order}'
 {
   "name": "yandex-tracker",
-  "protocol": 1,
+  "protocol": 2,
   "capabilities": [
     "pull",
     "get",
     "validate",
     "push"
-  ]
+  ],
+  "order": {
+    "min": 0,
+    "max": 110,
+    "descending": true,
+    "independent": true
+  }
 }
 ```
 
@@ -35,6 +41,16 @@ of field names to synchronization rules.
 | `pull` | Import from the remote system |
 | `push` | Send local changes without clearing the field during import |
 | `local` | Preserve in Markdown and exclude from remote changes |
+
+## Declare ordering support
+
+Protocol 2 separates the remote `importance` value from the local
+document position. Return the actual remote value in each record.
+Declare the inclusive integer range in `order.min` and `order.max`.
+Set `descending` when larger numbers come first. Set `independent`
+only if assigning a value leaves every other record untouched.
+Oneplan needs independent writes and bidirectional `importance` to
+reorder a partial selection. Omit `order` if unsupported.
 
 ## Serve requests
 
@@ -64,7 +80,10 @@ For a regular task, include a nonempty `version` and `task.title`, a string
 Set `selected` for direct query matches, `mine` for tasks assigned to
 the current user and `state` for the normalized execution state. Include
 `children` for hierarchy checks and distinguish context records from
-selected tasks. Supply an empty object for a complete empty selection.
+selected tasks. Use `open`, `in_progress`, `closed`, `cancelled` or
+`unknown` for `state`. Only `closed` confirms successful completion.
+Keep the raw provider status in `task.status`. Supply the UTC completion
+time in `completed_at` as RFC 3339 when available. Supply an empty object for a complete empty selection.
 
 Return `partial: true` if a read could not finish. An error returned
 from the handler becomes the response's `error` string. Invalid JSON,

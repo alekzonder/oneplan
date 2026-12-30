@@ -2,68 +2,93 @@
 title: Planning offline
 ---
 
-## Short task IDs
+## Find work to start
 
-Every task gets a four-character ID. Use the ID printed by `create` or
-`list` wherever a command takes a task. Published tasks also accept their
-Tracker key. Paths relative to the workspace still work.
+Run `oneplan list` for active documents. Use `list --completed` to see
+finished and cancelled work, or `list --all` for both. In this
+[workspace](/workspace), the tests depend on the implementation.
 
 ```console
 $ oneplan list
-No tasks.
-$ oneplan create "API" --importance 99 --planning-status ready
-yl5i  tasks/api.md
-$ oneplan create "Tests" --importance 98
-h22c  tasks/tests.md
-$ oneplan list
-ID    KEY  PLANNING  IMPORTANCE  TITLE
-h22c  -    draft     98          Tests
-yl5i  -    ready     99          API
-$ oneplan dep add h22c yl5i
-h22c  tasks/tests.md
+ID    KEY  STATUS  PLANNING  IMPORTANCE  TITLE
+ez4l  -    open    draft     1           Payment refunds
+hr53  -    open    ready     1           Restore a backup
+4m4f  -    open    draft     1           Refund API
+n5uy  -    open    ready     1           Implement refunds
+h6pr  -    open    ready     2           Test refunds
 $ oneplan ready
-yl5i API local planning=ready [ready] [99]
+hr53 Restore a backup open planning=ready [ready] [1]
+n5uy Implement refunds open planning=ready [ready] [1 1 1]
+$ oneplan explain h6pr
+h6pr Test refunds open planning=ready [1 1 2] -> n5uy | h6pr waits for n5uy (open)
 ```
 
-Your IDs will differ. Use `oneplan explain h22c` to see why a task is
-waiting. For scripts, read `id` from `create --json` or from each task in
-`list --json`. A draft's JSON `key` is its short ID until publication.
+Your IDs will differ. Use `oneplan ready --limit 3` for the first three
+eligible tasks. Zero returns the whole queue. When a snapshot exists,
+the first line shows its timestamp. Refresh it with `oneplan pull`.
 
-## Find work to start
+The `planning_status` field records how well specified the work is.
+Use `oneplan update <id> --planning-status ready` when you have enough
+information to start. Only open leaves with this assessment and no
+unresolved blockers enter the queue. For published tasks Oneplan also
+requires a verified issue in the selection, free of conflicts and
+unassigned or assigned to you.
 
-Run `oneplan ready` to see which tasks can start. Use `oneplan ready --limit 3` for the first three after ranking. Zero returns the entire queue. When a snapshot exists, the first line of the queue shows its timestamp. Run `oneplan pull` to refresh it before assigning work.
+## Track work locally
 
-```text
-snapshot 2026-12-30T12:00:00Z
-TASK-7 Check metrics open planning=ready [ready] [97]
+Use `oneplan start n5uy` to set `status` to `in_progress`. When finished,
+run `oneplan done n5uy`. The implementation moves to the archive and
+the tests become the first active child.
+
+```console
+$ oneplan list --completed
+ID    KEY  STATUS  PLANNING  IMPORTANCE  TITLE
+n5uy  -    done    ready     1           Implement refunds
+$ oneplan ready
+hr53 Restore a backup open planning=ready [ready] [1]
+h6pr Test refunds open planning=ready [ready] [1 1 1] -> n5uy
 ```
 
-Here `open` is the execution state from the snapshot. The local assessment is `planning=ready`. The marker `[ready]` means the task passed all the checks. The final brackets show the importance path.
+Use `oneplan cancel <id>` to mark work `cancelled`. A cancelled dependency
+still blocks work. Review the link and remove it with
+`oneplan dep remove <task> <blocker>` only if no longer needed.
+`oneplan reopen <id>` sets `open` and appends the document to its active
+siblings. You can also edit a local status in YAML and run
+`oneplan organize`. Change published status in the tracker.
 
-A local task marked `ready` can enter the queue before publication, without
-a Tracker account. It must have no children or unresolved blockers. Local
-blockers stay in effect until you remove the dependency or Tracker confirms
-closure. For published tasks Oneplan also requires a verified open issue in
-the selection, free of conflicts and unassigned or assigned to you. Work
-already in progress stays out of the queue.
+Finishing the last child leaves its parent open. Use `oneplan check` to
+find parents to review. To finish or cancel a local branch with active
+children, add `--recursive` to `done` or `cancel`. The command stops
+before writing if it would need to change a published child.
 
-Use `oneplan blocked` to see exclusions or `oneplan explain TASK-7` to inspect one decision. Only confirmed closure clears a dependency. A child inherits its ancestors’ dependencies. An open parent alone does not block the child. If a parent depends on a Story, closing the Story’s children leaves that dependency in force until the Story itself closes.
+## Trace blockers
 
-Local additions to dependencies take effect immediately. Removing a dependency locally leaves it in force until the saved snapshot confirms the removal. Review warnings about changed text and links before handing off work.
+Use `oneplan dep add <task> <blocker>` to make the first task wait for
+the second. A child inherits its ancestors’ dependencies. An open parent
+alone does not block the child. If a parent depends on a story, the
+story itself must finish before the dependency clears. Local additions
+take effect immediately. Removing a published dependency locally leaves
+it in force until the snapshot confirms removal.
+
+Use `oneplan blocked` to see exclusions or `oneplan explain <id>` to inspect
+one decision. A published task accepts either its ID or its external key.
+The graph retains archived dependencies so you can trace the sequence.
 
 ## Read the order
 
-Oneplan compares importance values from root to leaf, highest first. A path of `[99 96]` outranks `[98 99]`. Tasks with their own importance of 100 through 110 come first among eligible tasks, ordered by that value and then by path. Equal paths use the task key.
-
-A single project can supply the first rank. Multiple projects or missing importance produce a warning and an undefined path. These tasks appear once, after known paths at the same urgency.
+Oneplan compares local positions from root to leaf, smallest first.
+A path of `[1 3]` precedes `[2 1]`. Equal paths use the permanent ID.
+Positions above 99 follow the same rule. A single project can supply
+the first rank. Multiple project memberships or missing importance
+produce a warning and an undefined path. Known paths come first.
 
 ## Inspect the plan
 
 | Command | Result |
 | --- | --- |
 | `oneplan overview` | Counts by local planning status |
-| `oneplan list` | Local tasks including drafts |
-| `oneplan show tasks/example.md` | Draft fields and description |
+| `oneplan list` | Active tasks including drafts |
+| `oneplan show h6pr` | Draft fields and description |
 | `oneplan tree` | Hierarchy with local changes |
 | `oneplan tree TASK-7 --depth 1` | Selected root and its immediate children. Depth zero shows just the root |
 | `oneplan tree --tracker` | Saved hierarchy including context records |
@@ -73,7 +98,7 @@ A single project can supply the first rank. Multiple projects or missing importa
 | `oneplan dep tree TASK-7` | Dependency chains |
 | `oneplan dep tree TASK-7 --reverse` | Tasks waiting on this blocker, including inherited and indirect dependencies |
 | `oneplan dep cycles` | Cycles through parent and dependency links |
-| `oneplan check` | Missing links, conflicts, cycles and warnings. Returns a nonzero exit code when review is needed |
+| `oneplan check` | Layout discrepancies, missing links, conflicts, cycles and warnings. Returns a nonzero exit code when review is needed |
 
 ## Identify parallel branches
 
@@ -88,12 +113,7 @@ oneplan ready --json
 oneplan explain TASK-7 --json
 ```
 
-These commands read local data. Publish a chosen draft explicitly with `oneplan publish tasks/example.md`. Use `oneplan sync` for subsequent changes to published tasks. Sync leaves unpublished drafts local.
-
-## Project context and older plans
-
-A root task with exactly one known project appears beneath that project
-in the tree. Its actual parent field stays unchanged. Multiple memberships
-are reported as ambiguous. Older documents with `tracker` or
-`planner_status` and rank 100 receive a warning and no automatic blocker
-boost. Review the intended importance before assigning the task.
+Read `id` from `create --json` or from each task in `list --json`.
+A draft’s JSON `key` is its short ID until publication.
+[Publish](/sync) a chosen draft explicitly with `oneplan publish <id>`.
+`oneplan sync` leaves unpublished drafts local.
