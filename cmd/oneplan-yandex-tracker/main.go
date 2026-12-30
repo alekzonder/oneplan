@@ -50,7 +50,8 @@ func newClient(params module.Task) (*client, error) {
 	if err != nil || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, "?#") {
 		return nil, fmt.Errorf("params.api_url must be an absolute API URL without credentials, query or fragment")
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback())) {
+	localHTTP := u.Scheme == "http" && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback())
+	if u.Scheme != "https" && !localHTTP {
 		return nil, fmt.Errorf("params.api_url requires HTTPS except on loopback")
 	}
 	var timeout time.Duration
