@@ -311,9 +311,24 @@ func TestPublishedProjectWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	run("pull")
+	for _, args := range []string{
+		"project list T-1",
+		"task project add T-1 42",
+		"task project set T-1 42 --secondary",
+		"task project remove T-1 10 --secondary=false",
+		"task project remove T-1 42 --primary --secondary",
+		"task project remove T-1 42 --new-primary 10",
+		"task project list T-1 --skip-unavailable",
+	} {
+		bad := root()
+		bad.SetArgs(strings.Fields(args))
+		if bad.Execute() == nil {
+			t.Fatalf("accepted %s", args)
+		}
+	}
 	bad := root()
-	bad.SetArgs([]string{"project", "add", "", "42", "--tree"})
-	if bad.Execute() == nil || strings.Contains(run("project", "list", "T-1"), "[42]") {
+	bad.SetArgs([]string{"task", "project", "add", "", "42", "--tree", "--secondary"})
+	if bad.Execute() == nil || strings.Contains(run("task", "project", "list", "T-1"), "[42]") {
 		t.Fatal("empty tree changed workspace")
 	}
 	run("update", "T-1", "--planning-status", "ready")
@@ -322,9 +337,9 @@ func TestPublishedProjectWorkflow(t *testing.T) {
 	if !strings.Contains(run("ready", "--all"), "Local") || !strings.Contains(run("ready", "--published"), "T-1") {
 		t.Fatal("config override")
 	}
-	run("project", "add", "T-1", "42")
-	run("project", "add", "T-1", "42")
-	if !strings.Contains(run("project", "list", "T-1"), "secondary [42]") || strings.Contains(run("ready"), "T-1") {
+	run("task", "project", "add", "T-1", "42", "--secondary")
+	run("task", "project", "add", "T-1", "42", "--secondary")
+	if !strings.Contains(run("task", "project", "list", "T-1"), "secondary [42]") || strings.Contains(run("ready"), "T-1") {
 		t.Fatal("pending membership affected readiness")
 	}
 	got := run("sync", "T-1")
@@ -338,9 +353,31 @@ func TestPublishedProjectWorkflow(t *testing.T) {
 	if !strings.Contains(run("diff"), "Unrelated change") {
 		t.Fatal("unselected change lost")
 	}
-	run("project", "remove", "T-1", "42")
+	run("task", "project", "remove", "T-1", "42", "--secondary")
 	run("sync", "-y", "--tree", "T-1")
 	if got := run("ready"); strings.Contains(got, "T-1") {
+		t.Fatal(got)
+	}
+
+	checkProjectClearing(t, run)
+}
+
+func checkProjectClearing(t *testing.T, run func(...string) string) {
+	t.Helper()
+	var listing struct{ Tasks []struct{ ID string } }
+	if err := json.Unmarshal([]byte(run("task", "project", "list", "T-1", "--json")), &listing); err != nil || len(listing.Tasks) != 1 || listing.Tasks[0].ID == "" {
+		t.Fatal(listing, err)
+	}
+	id := listing.Tasks[0].ID
+	run("task", "project", "set", id, "20", "--primary", "--tree", "--skip-unavailable")
+	run("task", "project", "remove", id, "20")
+	run("task", "project", "add", id, "42", "--secondary")
+	if got := run("task", "project", "list", "T-1"); !strings.Contains(got, "primary 10, secondary []") || !strings.Contains(got, "primary none, secondary [42]") {
+		t.Fatal(got)
+	}
+	run("task", "project", "remove", id, "42", "--secondary")
+	run("push", id)
+	if got := run("task", "project", "list", id); strings.Count(got, "primary none, secondary []") != 2 {
 		t.Fatal(got)
 	}
 }

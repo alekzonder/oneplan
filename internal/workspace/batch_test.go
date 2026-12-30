@@ -4,6 +4,7 @@ import (
 	"errors"
 	"github.com/alekzonder/oneplan/pkg/module"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -165,12 +166,12 @@ func TestUnsafeProjectBatch(t *testing.T) {
 	w.Docs["A"].Task["projects"] = module.ProjectRoles(20, []int{10})
 	w.Docs["C"].Task["title"] = "later"
 	b := prepare(t, w, nil)
-	if len(b.Problems) == 0 || w.Execute(f, b) == nil || f.writes != 0 {
-		t.Fatal(b)
+	if w.Execute(f, b) == nil || f.writes != 1 || f.records["C"].Task["title"] != "later" || w.changes("A")["projects"] == nil {
+		t.Fatal(b, f.writes)
 	}
 	w.Docs["A"].Task["projects"] = module.ProjectRoles(10, []int{20})
 	mustSync(t, w.Execute(f, prepare(t, w, f, "A")))
-	if f.writes != 1 || !equal(f.records["A"].Task["projects"], module.ProjectRoles(10, []int{20})) {
+	if f.writes != 2 || !equal(f.records["A"].Task["projects"], module.ProjectRoles(10, []int{20})) {
 		t.Fatal(f)
 	}
 	w.Docs["C"].Task["projects"] = module.ProjectRoles(10, nil)
@@ -244,5 +245,82 @@ func TestValidateEntireBatch(t *testing.T) {
 	b := prepare(t, w, c)
 	if len(b.Problems) == 0 || w.Execute(c, b) == nil || f.writes != 0 {
 		t.Fatal(b, f.writes)
+	}
+}
+
+type failedWrite struct {
+	*fake
+	op, key string
+	err     error
+}
+
+func (c failedWrite) Call(op string, r module.Request) (module.Response, error) {
+	if op == c.op && r.Task["key"] == c.key {
+		return module.Response{}, c.err
+	}
+	return c.fake.Call(op, r)
+}
+
+func TestIndependentWriteFailures(t *testing.T) {
+	for _, tc := range []struct {
+		op     string
+		err    error
+		writes int
+	}{{"validate", module.ErrRejected, 1}, {"push", module.ErrRejected, 1}, {"push", errors.New("response lost"), 0}} {
+		w, f := setup(t)
+		c := failedWrite{f, tc.op, "A", tc.err}
+		w.Fields["projects"] = "bidirectional"
+		f.records["A"].Task["projects"] = module.ProjectRoles(10, nil)
+		mustSync(t, w.Pull(c))
+		w.Docs["A"].Task["projects"] = module.ProjectRoles(0, nil)
+		w.Docs["C"].Task["title"] = "independent"
+		err := w.Execute(c, prepare(t, w, c))
+		if err == nil || f.writes != tc.writes || w.changes("A")["projects"] == nil || (tc.writes == 0 && !strings.Contains(err.Error(), "pull")) {
+			t.Fatal(tc, err, f.writes)
+		}
+		w.Close()
+	}
+}
+
+func TestRejectedGroup(t *testing.T) {
+	for _, tc := range []struct {
+		op, key string
+		writes  int
+	}{
+		{"validate", "A", 1},
+		{"push", "C", 1},
+		{"push", "A", 2},
+	} {
+		w, f := setup(t)
+		f.records["A"].Task["depends_on"] = []string{"B"}
+		c := failedWrite{f, tc.op, tc.key, module.ErrRejected}
+		mustSync(t, w.Pull(c))
+		w.Docs["A"].Task["depends_on"] = []string{}
+		w.Docs["C"].Task["depends_on"] = []string{"B"}
+		w.Docs["B"].Task["title"] = "independent"
+		err := w.Execute(c, prepare(t, w, c))
+		if err == nil || f.writes != tc.writes || f.records["B"].Task["title"] != "independent" || (tc.writes == 2 && !strings.Contains(err.Error(), "pull")) {
+			t.Fatal(tc, err, f.writes)
+		}
+		w.Close()
+	}
+	w, f := sparse(t)
+	mustSync(t, w.Pull(f))
+	mustSync(t, w.Move("A", "first", ""))
+	c := failedWrite{f, "validate", "C", module.ErrRejected}
+	if err := w.Execute(c, prepare(t, w, c)); err == nil || f.writes != 0 {
+		t.Fatal(err, f.writes)
+	}
+}
+
+func TestPartialReorderStopsIndependentWrite(t *testing.T) {
+	w, f := sparse(t)
+	mustSync(t, w.Pull(f))
+	mustSync(t, w.Move("A", "before", "B"))
+	w.Docs["C"].Task["title"] = "independent"
+	c := failedWrite{f, "push", "B", module.ErrRejected}
+	err := w.Execute(c, prepare(t, w, c))
+	if err == nil || !strings.Contains(err.Error(), "pull") || f.writes != 1 {
+		t.Fatal(err, f.writes)
 	}
 }

@@ -10,38 +10,29 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func editRoles(value any, op string, id, replacement int) (map[string]any, error) {
+func editRoles(value any, op string, id int, asSecondary bool) (map[string]any, error) {
 	primary, secondary, err := module.ParseProjects(value)
 	if err != nil {
 		return nil, err
 	}
 	switch op {
 	case "add":
-		if primary == 0 {
-			primary = id
-		} else {
-			secondary = append(secondary, id)
-		}
-	case "primary":
-		if primary != 0 {
-			secondary = append(secondary, primary)
-		}
+		secondary = append(secondary, id)
+	case "set":
 		primary = id
 	case "remove":
-		if primary == id {
-			if replacement == 0 || replacement == id {
-				return nil, fmt.Errorf("removing primary project %d requires a different --new-primary", id)
-			}
-			primary = replacement
+		if asSecondary {
+			secondary = slices.DeleteFunc(secondary, func(n int) bool { return n == id })
+		} else if primary == id {
+			primary = 0
 		}
-		secondary = slices.DeleteFunc(secondary, func(n int) bool { return n == id })
 	default:
 		return nil, fmt.Errorf("invalid project operation")
 	}
 	return module.ProjectRoles(primary, secondary), nil
 }
 
-func (w *Workspace) projectChanges(s Scope, op string, id, replacement int) ([]Task, error) {
+func (w *Workspace) projectChanges(s Scope, op string, id int, asSecondary bool) ([]Task, error) {
 	var rows = []Task{}
 	updates := map[string]any{}
 	for _, k := range keys(s.Selected) {
@@ -59,7 +50,7 @@ func (w *Workspace) projectChanges(s Scope, op string, id, replacement int) ([]T
 			if _, ok := w.Entries[k].Conflicts["projects"]; ok {
 				return nil, fmt.Errorf("%s: resolve projects conflict first", k)
 			}
-			next, err := editRoles(local, op, id, replacement)
+			next, err := editRoles(local, op, id, asSecondary)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", k, err)
 			}
@@ -94,18 +85,24 @@ func roleText(value any) string {
 }
 func projectCommand(asJSON *bool) *cobra.Command {
 	project := &cobra.Command{Use: "project", Short: "Inspect or locally edit project membership"}
-	for _, op := range []string{"list", "add", "remove", "primary"} {
+	for _, op := range []string{"list", "add", "remove", "set"} {
 		use := op + " <task>"
 		n := 1
 		if op != "list" {
 			use += " <project>"
 			n++
 		}
-		c := &cobra.Command{Use: use, Short: map[string]string{"list": "Compare snapshot and local roles", "add": "Add membership", "remove": "Remove membership", "primary": "Set the primary project"}[op], Args: cobra.ExactArgs(n)}
+		c := &cobra.Command{Use: use, Short: map[string]string{"list": "Compare snapshot and local roles", "add": "Add a secondary project with --secondary", "remove": "Remove the matching primary or secondary project", "set": "Replace the primary project"}[op], Args: cobra.ExactArgs(n)}
 		c.Flags().Bool("tree", false, "Include the task and descendants")
 		c.Flags().Bool("skip-unavailable", false, "Skip inaccessible branches with --tree")
+		if op == "set" || op == "remove" {
+			c.Flags().Bool("primary", false, "Edit the primary project (default)")
+		}
+		if op == "add" || op == "remove" {
+			c.Flags().Bool("secondary", false, "Edit secondary membership")
+		}
 		if op == "remove" {
-			c.Flags().String("new-primary", "", "Replacement when removing the primary project")
+			c.MarkFlagsMutuallyExclusive("primary", "secondary")
 		}
 		c.RunE = func(cmd *cobra.Command, args []string) error { return runProject(cmd, args, *asJSON) }
 		project.AddCommand(c)
@@ -121,17 +118,17 @@ func runProject(cmd *cobra.Command, args []string, asJSON bool) error {
 	if skip && !tree {
 		return fmt.Errorf("--skip-unavailable requires --tree")
 	}
-	var id, replacement int
+	asSecondary, _ := cmd.Flags().GetBool("secondary")
+	if cmd.Flags().Changed("secondary") && !asSecondary {
+		return fmt.Errorf("omit --secondary to use the default role")
+	}
+	if cmd.Name() == "add" && !asSecondary {
+		return fmt.Errorf("add requires --secondary")
+	}
+	var id int
 	var err error
 	if len(args) > 1 {
 		id, err = planning.ParseProject(args[1])
-		if err != nil {
-			return err
-		}
-	}
-	if cmd.Flags().Changed("new-primary") {
-		raw, _ := cmd.Flags().GetString("new-primary")
-		replacement, err = planning.ParseProject(raw)
 		if err != nil {
 			return err
 		}
@@ -150,7 +147,7 @@ func runProject(cmd *cobra.Command, args []string, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	rows, err := w.projectChanges(s, cmd.Name(), id, replacement)
+	rows, err := w.projectChanges(s, cmd.Name(), id, asSecondary)
 	if err != nil {
 		return err
 	}
