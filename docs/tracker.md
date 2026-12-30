@@ -12,6 +12,10 @@ for an account with access to the queues you plan to use. Set
 ```yaml
 module: yandex-tracker
 params:
+  api_url: ${TRACKER_API_URL}
+  timeout: 20s
+  page_size: 50
+  language: en
   token: ${TRACKER_TOKEN}
   organization: "1234567"
   queue: SHOP
@@ -19,10 +23,17 @@ params:
     - 'Queue: SHOP'
 ```
 
+Set `TRACKER_API_URL` to the full API root, including its version path.
+For the public service use `https://api.tracker.yandex.net/v3`. You can
+also put the URL directly in `params.api_url`. It is required for remote
+operations, including in existing workspaces. Check the destination before
+using a shared workspace because it receives your OAuth token. Use HTTPS.
+HTTP is accepted only on loopback. Redirects are disabled.
+
 Keep the organization ID quoted. For a Yandex Cloud organization,
 add `cloud: true` under `params` to send `X-Cloud-Org-ID`. The default
 header is `X-Org-ID` for Yandex 360. The module uses OAuth with the
-public Tracker v3 API. IAM tokens are unsupported.
+configured Tracker v3-compatible API. IAM tokens are unsupported.
 
 Run `oneplan pull` to check read access without publishing anything.
 Only [queries](https://yandex.ru/support/tracker/ru/user/query-filter)
@@ -32,10 +43,13 @@ select tasks. The optional `queue` supplies the destination for
 ## What the module reads
 
 The module combines [search results](https://yandex.ru/support/tracker/ru/api/issues/search-issues)
-by key. It checks page counts and fetches 50 tasks per page. Split
+by key. It checks page counts and uses `page_size` for the number of tasks per page. Split
 queries returning 10,000 or more tasks into smaller searches. A missing
 page, an unstable count or a network failure prevents snapshot replacement.
-Each HTTP request has a 20-second timeout.
+The generated configuration requests 50 tasks per page and sets a
+20-second timeout per request. Omit `page_size` or `language` to use
+server defaults. Supported languages are `en` and `ru`. Without
+`timeout` only the CLI operation deadline applies.
 
 Previously published tasks remain linked after leaving the selection.
 Parents, direct children of selected tasks, projects and blocker chains

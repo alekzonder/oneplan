@@ -35,7 +35,10 @@ func (c *client) search(query string, found map[string]issue) error {
 	seen := map[string]bool{}
 	for page := 1; page <= pages; page++ {
 		var batch []issue
-		path := fmt.Sprintf("/issues/_search?page=%d&perPage=50", page)
+		path := fmt.Sprintf("/issues/_search?page=%d", page)
+		if size := c.params["page_size"]; size != nil {
+			path += "&perPage=" + module.Text(size)
+		}
 		h, err := c.do("POST", path, module.Task{"query": query}, &batch)
 		if err != nil {
 			return err

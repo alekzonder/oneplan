@@ -5,7 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/alekzonder/oneplan/pkg/module"
@@ -16,8 +20,12 @@ var description = module.Description{
 	Name:  "yandex-tracker", Capabilities: []string{"pull", "get", "validate", "push"},
 	ParamsSchema: json.RawMessage(`{
  "type":"object","additionalProperties":false,
- "required":["token","organization","queries"],
+ "required":["api_url","token","organization","queries"],
  "properties":{
+ "api_url":{"type":"string","minLength":1},
+ "timeout":{"type":"string","minLength":1},
+ "page_size":{"type":"integer","minimum":1},
+ "language":{"enum":["en","ru"]},
  "token":{"type":"string","minLength":1},
  "organization":{"type":"string","minLength":1},
  "cloud":{"type":"boolean"},
@@ -36,12 +44,40 @@ type client struct {
 	params module.Task
 }
 
+func newClient(params module.Task) (*client, error) {
+	raw, _ := params["api_url"].(string)
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, "?#") {
+		return nil, fmt.Errorf("params.api_url must be an absolute API URL without credentials, query or fragment")
+	}
+	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback())) {
+		return nil, fmt.Errorf("params.api_url requires HTTPS except on loopback")
+	}
+	var timeout time.Duration
+	if value, ok := params["timeout"]; ok {
+		timeout, err = time.ParseDuration(module.Text(value))
+		if err != nil || timeout <= 0 {
+			return nil, fmt.Errorf("params.timeout must be a positive duration such as 20s")
+		}
+	}
+	if value, ok := params["page_size"]; ok {
+		n, err := strconv.Atoi(module.Text(value))
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("params.page_size must be a positive integer")
+		}
+	}
+	return &client{base: strings.TrimRight(raw, "/"), params: params, http: &http.Client{
+		Timeout:       timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}, nil
+}
+
 func main() {
 	module.Main(description, func(op string, r module.Request) (module.Response, error) {
-		c := client{base: "https://api.tracker.yandex.net/v3", params: r.Params, http: &http.Client{
-			Timeout:       20 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		}}
+		c, err := newClient(r.Params)
+		if err != nil {
+			return module.Response{}, err
+		}
 		if op == "pull" || op == "get" {
 			return c.read(op == "pull", r.Keys)
 		}
@@ -73,7 +109,9 @@ func (c *client) do(method, path string, body, out any) (http.Header, error) {
 	req.Header.Set(org, module.Text(c.params["organization"]))
 	req.Header.Set("Authorization", "OAuth "+module.Text(c.params["token"]))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept-Language", "en")
+	if lang := module.Text(c.params["language"]); lang != "" {
+		req.Header.Set("Accept-Language", lang)
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, err

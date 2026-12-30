@@ -73,13 +73,18 @@ Use the short ID from `oneplan list` with `oneplan show <id>`,
 
 ## Connect Tracker
 
-Set `TRACKER_TOKEN` and `TRACKER_ORG_ID` in your environment using your
+Set `TRACKER_API_URL` to the trusted Tracker API root including the version
+path. Set `TRACKER_TOKEN` and `TRACKER_ORG_ID` in your environment using your
 [Tracker credentials](https://alekzonder.github.io/oneplan/tracker).
 Edit `oneplan.yaml`, replacing `SHOP` with your queue.
 
 ```yaml
 module: yandex-tracker
 params:
+  api_url: ${TRACKER_API_URL}
+  timeout: 20s
+  page_size: 50
+  language: en
   token: ${TRACKER_TOKEN}
   organization: ${TRACKER_ORG_ID}
   queue: SHOP

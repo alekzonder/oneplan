@@ -41,6 +41,9 @@ func TestInitAndDiscovery(t *testing.T) {
 	if b, err := os.ReadFile(".vscode/settings.json"); err != nil || !strings.Contains(string(b), `"explorer.sortOrder": "mixed"`) {
 		t.Fatal(string(b), err)
 	}
+	if data, err := os.ReadFile("oneplan.yaml"); err != nil || !strings.Contains(string(data), "api_url: ${TRACKER_API_URL}") {
+		t.Fatal(string(data), err)
+	}
 	putFile(t, ".vscode/settings.json", "// custom")
 	putFile(t, "oneplan.yaml", "custom")
 	putFile(t, "projects/nested/docs/notes.md", "text")
