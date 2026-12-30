@@ -68,7 +68,11 @@ func (w *Workspace) Edit(op, key string, fields Task) error {
 	for f, v := range fields {
 		switch f {
 		case "parent":
-			v = w.ref(d, text(v))
+			if text(v) == "" {
+				v = nil
+			} else {
+				v = w.ref(d, text(v))
+			}
 		case "importance":
 			if n := v.(int); n < 0 || n > 110 {
 				return fmt.Errorf("importance must be 0..110")
@@ -105,7 +109,13 @@ func (w *Workspace) Dep(op, a, b string) error {
 	ref := w.ref(d, b)
 	deps := list(d.Task["depends_on"])
 	if d.Task["depends_on"] == nil {
-		deps = list(w.Records[a].Task["depends_on"])
+		if r := w.Records[a]; r.Task != nil {
+			deps = list(r.Task["depends_on"])
+		} else if e := w.Entries[a]; e != nil {
+			deps = list(e.Base["depends_on"])
+		} else if text(d.Task["key"]) != "" {
+			return fmt.Errorf("missing dependency base; run pull")
+		}
 	}
 	deps = slices.DeleteFunc(slices.Clone(deps), func(s string) bool { return s == ref || strings.TrimPrefix(s, "./") == strings.TrimPrefix(ref, "./") })
 	if op == "add" {

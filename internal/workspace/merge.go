@@ -63,6 +63,10 @@ func (w *Workspace) merge(d *Document, e *Entry, r Record, lost bool) {
 			continue
 		}
 		b, l, v := e.Base[f], d.Task[f], r.Task[f]
+		if _, present := d.Task[f]; !present && (f == "parent" || f == "importance") && !lost {
+			set(d.Task, f, v)
+			l = v
+		}
 		if equal(l, v) {
 			set(e.Base, f, v)
 			continue
@@ -226,8 +230,8 @@ func (w *Workspace) changes(k string) Task {
 		if m == "local" || m == "pull" {
 			continue
 		}
-		v := d.Task[f]
-		if v == nil {
+		v, present := d.Task[f]
+		if !present || (v == nil && f != "parent" && f != "importance") {
 			continue
 		}
 		if e != nil && equal(v, e.Base[f]) {
