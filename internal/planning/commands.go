@@ -194,6 +194,9 @@ func (v View) tree(tasks map[string]module.Task, key string, dependencies bool, 
 			continue
 		}
 		p := parent(tasks[k])
+		if projects := module.Strings(tasks[k]["projects"]); p == "" && len(projects) == 1 {
+			p = projects[0]
+		}
 		if tasks[p] == nil {
 			p = ""
 		}
