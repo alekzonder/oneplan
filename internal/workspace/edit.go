@@ -5,51 +5,28 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 )
 
-var slug = regexp.MustCompile(`[^\pL\pN_-]+`)
-
 func (w *Workspace) ID(s string) string {
-	if d := w.ids[s]; d != nil {
-		if key := text(d.Task["key"]); key != "" {
-			return key
-		}
-		return d.Path
-	}
-	path := strings.TrimPrefix(filepath.Clean(s), ".oneplan/")
-	if abs, err := filepath.Abs(s); err == nil {
-		if rel, err := filepath.Rel(w.root.Name(), abs); err == nil && strings.HasPrefix(rel, "tasks/") {
-			path = rel
-		}
-	}
-	for k, d := range w.Docs {
-		if d.Path == path {
-			return k
-		}
+	if d := w.ids[s]; d != nil && text(d.Task["key"]) != "" {
+		return text(d.Task["key"])
 	}
 	return s
 }
-func (w *Workspace) ref(d *Document, key string) string {
-	k := w.ID(key)
-	if target := w.Docs[k]; target != nil && target.Task["key"] == nil {
-		if path, err := filepath.Rel(filepath.Dir(d.Path), target.Path); err == nil {
-			return "./" + path
-		}
-	}
-	return k
-}
+
 func (w *Workspace) Edit(op, key string, fields Task) error {
 	var d *Document
 	if op == "create" {
-		name := strings.Trim(slug.ReplaceAllString(strings.ToLower(key), "-"), "-")
-		if name == "" {
-			return fmt.Errorf("provide a title with letters or digits")
+		d = &Document{Task: Task{"title": key, "type": "task", "status": "open", "planning_status": "draft", "description": ""}}
+		if err := w.assignID(d); err != nil {
+			return err
 		}
-		d = &Document{Path: "tasks/" + name + ".md", Task: Task{"title": key, "type": "task", "planning_status": "draft", "description": ""}}
+		key = text(d.Task["id"])
+		w.created = key
+		w.Docs[key] = d
 	} else {
 		key = w.ID(key)
 		d = w.Docs[key]
@@ -57,31 +34,25 @@ func (w *Workspace) Edit(op, key string, fields Task) error {
 			return fmt.Errorf("unknown task %s", key)
 		}
 		if op == "edit" {
-			editor := os.Getenv("EDITOR")
-			if editor == "" {
-				return fmt.Errorf("set EDITOR or edit %s directly", d.Path)
-			}
-			cmd := exec.Command(editor, filepath.Join(w.root.Name(), d.Path))
-			cmd.Stdin = os.Stdin
-			cmd.Stdout = os.Stdout
-			cmd.Stderr = os.Stderr
-			return cmd.Run()
+			return w.openEditor(d)
 		}
 		if len(fields) == 0 {
 			return fmt.Errorf("provide a field to update")
+		}
+		if fields["importance"] != nil {
+			w.explicit[key] = true
 		}
 	}
 	for f, v := range fields {
 		switch f {
 		case "parent":
 			if text(v) == "" {
-				v = nil
-			} else {
-				v = w.ref(d, text(v))
-			}
-		case "importance":
-			if n := v.(int); n < 0 || n > 110 {
-				return fmt.Errorf("importance must be 0..110")
+				if d.Task["key"] != nil {
+					d.Task[f] = nil
+				} else {
+					delete(d.Task, f)
+				}
+				continue
 			}
 		case "planning_status":
 			if !slices.Contains([]string{"unknown", "idea", "plan", "draft", "wait", "review", "ready"}, text(v)) {
@@ -93,35 +64,36 @@ func (w *Workspace) Edit(op, key string, fields Task) error {
 		}
 		d.Task[f] = v
 	}
-	if op == "create" {
-		if err := w.assignID(d); err != nil {
-			return err
-		}
-		w.created = text(d.Task["oneplan_id"])
-		if _, err := w.root.Lstat(d.Path); err == nil {
-			d.Path = strings.TrimSuffix(d.Path, ".md") + "-" + text(d.Task["oneplan_id"]) + ".md"
-		}
+	return w.Organize(false)
+}
+
+func (w *Workspace) openEditor(d *Document) error {
+	editor := os.Getenv("EDITOR")
+	if editor == "" {
+		return fmt.Errorf("set EDITOR or edit %s directly", d.Path)
 	}
-	if err := w.save(d); err != nil {
+	cmd := exec.Command(editor, filepath.Join(w.root.Name(), d.Path))
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
 		return err
 	}
-	w.Log = append(w.Log, text(d.Task["oneplan_id"])+"  "+d.Path)
-	if e := w.Entries[key]; e != nil {
-		w.remember(d, e)
-		return w.persist()
+	if err := w.scan(); err != nil {
+		return err
 	}
-	return nil
+	return w.Organize(false)
 }
+
 func (w *Workspace) Dep(op, a, b string) error {
 	a = w.ID(a)
 	d := w.Docs[a]
 	if d == nil {
 		return fmt.Errorf("unknown task %s", a)
 	}
-	if a == w.ID(b) {
-		return fmt.Errorf("self dependency")
+	if !validReference(b) || a == w.ID(b) {
+		return fmt.Errorf("expected a different task ID or key")
 	}
-	ref := w.ref(d, b)
 	deps := list(d.Task["depends_on"])
 	if d.Task["depends_on"] == nil {
 		if r := w.Records[a]; r.Task != nil {
@@ -132,32 +104,27 @@ func (w *Workspace) Dep(op, a, b string) error {
 			return fmt.Errorf("missing dependency base; run pull")
 		}
 	}
-	deps = slices.DeleteFunc(slices.Clone(deps), func(s string) bool { return s == ref || strings.TrimPrefix(s, "./") == strings.TrimPrefix(ref, "./") })
+	deps = slices.DeleteFunc(slices.Clone(deps), func(s string) bool { return w.ID(s) == w.ID(b) })
 	if op == "add" {
-		deps = append(deps, ref)
+		deps = append(deps, b)
 	}
 	return w.Edit("update", a, Task{"depends_on": deps})
 }
+
 func rank(d *Document) int { n, _ := strconv.Atoi(text(d.Task["importance"])); return n }
 func (w *Workspace) Move(key, position, target string) error {
 	key = w.ID(key)
 	target = w.ID(target)
-	d := w.Docs[key]
-	if d == nil || rank(d) >= 100 {
-		return fmt.Errorf("expected ordinary task")
+	if w.Docs[key] == nil || w.closed(key) {
+		return fmt.Errorf("expected active task")
 	}
-	parent := text(w.normalized(d)["parent"])
 	var group []string
-	for _, k := range keys(w.Docs) {
-		other := w.Docs[k]
-		if k != key && rank(other) < 100 && text(w.normalized(other)["parent"]) == parent && equal(other.Task["projects"], d.Task["projects"]) {
+	for k := range w.Docs {
+		if k != key && !w.closed(k) && w.group(k) == w.group(key) {
 			group = append(group, k)
 		}
 	}
-	if len(group) >= 99 {
-		return fmt.Errorf("no ordinary ranks remaining")
-	}
-	slices.SortStableFunc(group, func(a, b string) int { return rank(w.Docs[b]) - rank(w.Docs[a]) })
+	slices.SortFunc(group, w.byPosition)
 	i := slices.Index(group, target)
 	switch position {
 	case "first":
@@ -174,34 +141,83 @@ func (w *Workspace) Move(key, position, target string) error {
 	default:
 		return fmt.Errorf("choose --first, --last, --before or --after")
 	}
-	for j, k := range slices.Insert(group, i, key) {
-		if rank(w.Docs[k]) == 99-j {
+	return w.Edit("update", key, Task{"importance": i + 1})
+}
+
+func (w *Workspace) transition(op, k string, recursive bool) error {
+	k = w.ID(k)
+	d := w.Docs[k]
+	if d == nil {
+		return fmt.Errorf("unknown task %s", k)
+	}
+	if op == "expand" {
+		w.expanded[k] = true
+		return w.Organize(false)
+	}
+	if (op == "reopen") != w.closed(k) {
+		return fmt.Errorf("cannot %s task in state %s", op, text(d.Task["status"]))
+	}
+	targets := []string{k}
+	if op == "done" || op == "cancel" {
+		children := map[string][]string{}
+		for child, t := range w.Docs {
+			p := w.ID(text(t.Task["parent"]))
+			children[p] = append(children[p], child)
+		}
+		seen := map[string]bool{k: true}
+		for i := 0; i < len(targets); i++ {
+			for _, child := range children[targets[i]] {
+				if seen[child] {
+					return fmt.Errorf("parent cycle at %s", child)
+				}
+				seen[child] = true
+				if !recursive && !w.closed(child) {
+					return fmt.Errorf("active child %s; use --recursive", child)
+				}
+				targets = append(targets, child)
+			}
+		}
+	}
+	for _, key := range targets {
+		if key != k && w.closed(key) {
 			continue
 		}
-		if err := w.Edit("update", k, Task{"importance": 99 - j}); err != nil {
-			return err
+		t := w.Docs[key].Task
+		if text(t["key"]) != "" {
+			return fmt.Errorf("%s: status is managed externally", key)
+		}
+		t["status"] = map[string]string{"start": "in_progress", "done": "done", "cancel": "cancelled", "reopen": "open"}[op]
+	}
+	return w.Organize(false)
+}
+
+func normalizeSlug(title string) string {
+	const russian = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
+	letters := []string{"a", "b", "v", "g", "d", "e", "yo", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s", "t", "u", "f", "kh", "ts", "ch", "sh", "shch", "", "y", "", "e", "yu", "ya"}
+	var out strings.Builder
+	gap := false
+	for _, c := range strings.ToLower(title) {
+		var part string
+		switch {
+		case c >= 'a' && c <= 'z' || c >= '0' && c <= '9':
+			part = string(c)
+		case strings.ContainsRune(russian, c):
+			part = letters[strings.IndexRune(russian, c)/2]
+		default:
+			gap = true
+			continue
+		}
+		if part == "" {
+			continue
+		}
+		if gap && out.Len() > 0 {
+			out.WriteByte('-')
+		}
+		out.WriteString(part)
+		gap = false
+		if out.Len() >= 72 {
+			break
 		}
 	}
-	return nil
-}
-func (w *Workspace) Archive(project string) error {
-	if !filepath.IsLocal(project) || filepath.Base(project) != project || project == "." {
-		return fmt.Errorf("invalid project name")
-	}
-	path := "projects/" + project
-	info, err := w.root.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("expected project directory")
-	}
-	if err = w.root.MkdirAll("archive/projects", 0700); err != nil {
-		return err
-	}
-	dst := "archive/" + path
-	if _, err = w.root.Lstat(dst); !os.IsNotExist(err) {
-		return fmt.Errorf("destination exists or inaccessible")
-	}
-	return w.root.Rename(path, dst)
+	return out.String()
 }
