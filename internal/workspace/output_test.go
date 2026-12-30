@@ -15,7 +15,7 @@ func TestHumanReport(t *testing.T) {
 	w.Pending[w.created] = "NEW-1"
 	for _, diff := range []bool{false, true} {
 		var b bytes.Buffer
-		w.printReport(&b, w.report(diff), diff)
+		w.printReport(&b, w.report(diff), diff, false)
 		s := b.String()
 		for _, want := range []string{"Local drafts (1)", "Conflict: title", "Pending publication:", "(A)  Updated"} {
 			if !strings.Contains(s, want) {
