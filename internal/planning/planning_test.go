@@ -188,3 +188,70 @@ func Example() {
 	// snapshot 2026-12-30T12:00:00Z
 	// TASK-7 Check metrics open planning=ready [ready] [97]
 }
+
+func TestPlanningFilters(t *testing.T) {
+	v := snapshot()
+	v.add("root", "", 99)
+	v.add("branch", "root", 98)
+	v.add("leaf", "branch", 97)
+	v.add("A", "", 96)
+	if got := run(t, v, "ready", "--limit", "1").Tasks; len(got) != 1 || got[0].Key != "leaf" {
+		t.Fatal(got)
+	}
+	if got := run(t, v, "tree", "--depth", "1").Tasks; len(got) != 3 || got[2].Key != "branch" {
+		t.Fatal(got)
+	}
+	if got := run(t, v, "tree", "branch", "--depth", "0").Tasks; len(got) != 1 || got[0].Key != "branch" {
+		t.Fatal(got)
+	}
+}
+
+func TestScopedGraphAndReverse(t *testing.T) {
+	v := snapshot()
+	v.add("story", "", 99, "gate")
+	v.add("a", "story", 97)
+	v.add("b", "story", 98)
+	v.add("gate", "", 96, "start")
+	v.add("start", "", 95)
+	v.add("other", "", 94, "other")
+	graph := run(t, v, "graph", "story")
+	if len(graph.Tasks) != 5 || len(graph.Cycles) > 0 {
+		t.Fatal(graph)
+	}
+	var stages [][]string
+	for _, item := range graph.Tasks {
+		if item.Stage < 1 {
+			t.Fatal(item)
+		}
+		if item.Stage > len(stages) {
+			stages = append(stages, nil)
+		}
+		stages[item.Stage-1] = append(stages[item.Stage-1], item.Key)
+	}
+	if len(stages) != 3 || stages[0][0] != "start" || stages[1][0] != "gate" || !slices.Contains(stages[2], "a") || !slices.Contains(stages[2], "b") {
+		t.Fatal(stages)
+	}
+	if got := run(t, v, "dep", "tree", "start", "--reverse").Tasks; len(got) != 5 || got[1].Key != "gate" || got[4].Depth != 2 {
+		t.Fatal(got)
+	}
+	if got := run(t, v, "dep", "tree", "other", "--reverse").Tasks; len(got) != 1 {
+		t.Fatal(got)
+	}
+}
+
+func TestGraphUnknownAndInheritedCycle(t *testing.T) {
+	v := snapshot()
+	v.add("child", "story", 99)
+	v.add("story", "", 99, "gate")
+	v.add("gate", "", 98, "child")
+	v.add("other", "", 97, "unknown")
+	graph := run(t, v, "graph", "child")
+	if len(graph.Cycles) == 0 || len(graph.Tasks) != 2 {
+		t.Fatal(graph)
+	}
+	for _, item := range run(t, v, "graph").Tasks {
+		if item.Stage != 0 {
+			t.Fatal(item)
+		}
+	}
+}
