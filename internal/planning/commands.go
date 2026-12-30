@@ -21,8 +21,8 @@ type report struct {
 }
 
 type options struct {
-	tracker, reverse bool
-	depth, limit     int
+	tracker, reverse, all, completed bool
+	depth, limit                     int
 }
 
 func Commands(load func() (View, error), jsonOutput *bool) []*cobra.Command {
@@ -55,9 +55,6 @@ func Commands(load func() (View, error), jsonOutput *bool) []*cobra.Command {
 			if err != nil {
 				return err
 			}
-			for i, item := range result.Tasks {
-				result.Tasks[i].ID = module.Text(v.Local[item.Key]["oneplan_id"])
-			}
 			out := cmd.OutOrStdout()
 			if *jsonOutput {
 				err = json.NewEncoder(out).Encode(result)
@@ -74,37 +71,36 @@ func Commands(load func() (View, error), jsonOutput *bool) []*cobra.Command {
 		}
 		return c
 	}
-	tree := command("tree [key]", "Show the task hierarchy")
+	list := command("list", "List active tasks and drafts")
+	list.Flags().BoolVar(&opts.completed, "completed", false, "Show completed and cancelled tasks only")
+	list.Flags().BoolVar(&opts.all, "all", false, "Include completed and cancelled tasks")
+	list.MarkFlagsMutuallyExclusive("completed", "all")
+	tree := command("tree [task]", "Show the task hierarchy")
 	tree.Flags().BoolVar(&opts.tracker, "tracker", false, "Use the saved snapshot only")
 	tree.Flags().IntVar(&opts.depth, "depth", -1, "Maximum hierarchy depth, counting the root as zero")
 	ready := command("ready", "Rank tasks available to start")
 	ready.Flags().IntVar(&opts.limit, "limit", 0, "Maximum tasks to return, zero for all")
-	chain := command("tree <key>", "Trace blockers")
+	chain := command("tree <task>", "Trace blockers")
 	chain.Flags().BoolVar(&opts.reverse, "reverse", false, "Follow tasks waiting on this blocker")
 	dep := &cobra.Command{Use: "dep", Short: "Inspect or edit dependencies"}
-	dep.AddCommand(command("list [key]", "List effective blockers"), chain, command("cycles", "Show dependency and hierarchy cycles"))
+	dep.AddCommand(command("list [task]", "List effective blockers"), chain, command("cycles", "Show dependency and hierarchy cycles"))
 	return []*cobra.Command{
 		command("overview", "Count tasks by planning status"),
-		command("list", "List local tasks and drafts"),
-		command("show <key>", "Read a document"),
+		list,
+		command("show <task>", "Read a document"),
 		tree, dep,
-		command("graph [key]", "Order parallel branches and their blockers"),
+		command("graph [task]", "Order parallel branches and their blockers"),
 		command("check", "Find broken links, cycles and uncertain data"),
 		ready,
 		command("blocked", "Explain exclusions from the queue"),
-		command("explain <key>", "Explain readiness and priority"),
+		command("explain <task>", "Explain readiness and priority"),
 	}
 }
 
-func (v View) merged(tracker bool) (map[string]module.Task, map[string]bool) {
+func (v View) merged(tracker bool) map[string]module.Task {
 	tasks := v.snapshot()
-	parents := map[string]bool{}
-	for _, task := range tasks {
-		parents[parent(task)] = true
-	}
 	if !tracker {
 		for k, l := range v.Local {
-			parents[parent(l)] = true
 			if _, ok := l["depends_on"]; !ok && len(deps(tasks[k])) > 0 {
 				l = maps.Clone(l)
 				l["depends_on"] = deps(tasks[k])
@@ -112,13 +108,14 @@ func (v View) merged(tracker bool) (map[string]module.Task, map[string]bool) {
 			tasks[k] = l
 		}
 	}
-	return tasks, parents
+	return tasks
 }
 
 func (v View) query(name, key string, opts options) (report, error) {
 	out := report{Snapshot: v.Time, Tasks: []row{}}
-	tasks, parents := v.merged(opts.tracker)
-	if name == "show" {
+	tasks := v.merged(opts.tracker)
+	parents := v.children()
+	if slices.Contains([]string{"ready", "blocked", "list", "show"}, name) {
 		tasks = v.Local
 	}
 	if key != "" && tasks[key] == nil {
@@ -146,29 +143,26 @@ func (v View) query(name, key string, opts options) (report, error) {
 		if key != "" && k != key {
 			continue
 		}
-		if v.Local[k] == nil && slices.Contains([]string{"ready", "blocked", "list"}, name) {
-			continue
-		}
 		item := v.assess(k, parents)
 		switch name {
+		case "list":
+			if !opts.all && completed(item.State) != opts.completed {
+				continue
+			}
 		case "show":
 			item.Task = tasks[k]
 		case "check":
 			if !v.needsReview(item) {
 				continue
 			}
-		case "ready":
-			if !item.Ready {
-				continue
-			}
-		case "blocked":
-			if item.Ready {
+		case "ready", "blocked":
+			if item.Ready != (name == "ready") {
 				continue
 			}
 		}
 		out.Tasks = append(out.Tasks, item)
 	}
-	if name == "ready" {
+	if name == "ready" || name == "list" {
 		slices.SortFunc(out.Tasks, compare)
 		if opts.limit > 0 {
 			out.Tasks = out.Tasks[:min(opts.limit, len(out.Tasks))]
@@ -213,6 +207,17 @@ func (v View) tree(tasks map[string]module.Task, key string, dependencies bool, 
 		}
 		children[p] = append(children[p], k)
 	}
+	if !opts.tracker {
+		ranks := map[string]row{}
+		for _, k := range keys {
+			r := row{Key: k, ID: module.Text(tasks[k]["id"])}
+			v.rank(&r)
+			ranks[k] = r
+		}
+		for _, siblings := range children {
+			slices.SortFunc(siblings, func(a, b string) int { return compare(ranks[a], ranks[b]) })
+		}
+	}
 	seen := map[string]bool{}
 	rows := []row{}
 	var visit func(string, int)
@@ -223,9 +228,10 @@ func (v View) tree(tasks map[string]module.Task, key string, dependencies bool, 
 		seen[k] = true
 		task := tasks[k]
 		r := v.Remote[k]
-		item := row{Key: k, Depth: depth, Parent: parent(task), Title: module.Text(task["title"]), State: r.State, Context: !r.Selected && (opts.tracker || v.Local[k] == nil)}
+		item := row{ID: module.Text(v.Local[k]["id"]), Key: k, Depth: depth, Parent: parent(task), Title: module.Text(task["title"]), State: r.State, Context: !r.Selected && (opts.tracker || v.Local[k] == nil)}
 		if !opts.tracker {
 			item.Planning = module.Text(task["planning_status"])
+			item.State = v.execution(k)
 		}
 		next := children[k]
 		if dependencies && !opts.reverse {
@@ -258,7 +264,7 @@ func (out report) list(w io.Writer, tasks map[string]module.Task) error {
 		return err
 	}
 	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "ID\tKEY\tPLANNING\tIMPORTANCE\tTITLE")
+	fmt.Fprintln(table, "ID\tKEY\tSTATUS\tPLANNING\tIMPORTANCE\tTITLE")
 	for _, item := range out.Tasks {
 		t := tasks[item.Key]
 		key, rank := module.Text(t["key"]), module.Text(t["importance"])
@@ -268,7 +274,7 @@ func (out report) list(w io.Writer, tasks map[string]module.Task) error {
 		if rank == "" {
 			rank = "-"
 		}
-		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", item.ID, key, item.Planning, rank, strings.Join(strings.Fields(item.Title), " "))
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", item.ID, key, item.State, item.Planning, rank, strings.Join(strings.Fields(item.Title), " "))
 	}
 	return table.Flush()
 }

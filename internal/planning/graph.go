@@ -9,7 +9,7 @@ import (
 )
 
 // A stage describes structural order. Readiness also depends on the snapshot.
-func (v View) graph(tasks map[string]module.Task, parents map[string]bool, key string) report {
+func (v View) graph(tasks map[string]module.Task, parents map[string]children, key string) report {
 	scope := map[string]module.Task{}
 	items := map[string]row{}
 	var include func(string) int
