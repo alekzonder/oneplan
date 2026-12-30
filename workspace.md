@@ -23,6 +23,15 @@ Keep secrets in environment variables and refer to them by name in
 private work data. Initialization ignores the two service directories in
 Git. Choose which other files to commit and back up independently.
 
+## Identify a task
+
+Oneplan generates `oneplan_id` in the YAML when creating or importing
+a task. Keep this local field when renaming or publishing. When copying a
+file to start a new draft, remove its ID and remote key. Duplicate IDs
+stop the command. Files without IDs get a repeatable ID based on their
+path until Oneplan saves the file. Renaming before that save can change
+the ID. Update relative links when moving files.
+
 ## Write a task
 
 Save this example as `.oneplan/tasks/metrics.md`. The YAML describes

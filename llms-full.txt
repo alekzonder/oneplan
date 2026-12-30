@@ -158,9 +158,36 @@ module is absent from the directory.
 # Planning offline
 Source: https://alekzonder.github.io/oneplan/planning
 
+## Short task IDs
+
+Every task gets a four-character ID. Use the ID printed by `create` or
+`list` wherever a command takes a task. Published tasks also accept their
+Tracker key. Paths relative to the workspace still work.
+
+```console
+$ oneplan list
+No tasks.
+$ oneplan create "API" --importance 99 --planning-status ready
+yl5i  tasks/api.md
+$ oneplan create "Tests" --importance 98
+h22c  tasks/tests.md
+$ oneplan list
+ID    KEY  PLANNING  IMPORTANCE  TITLE
+h22c  -    draft     98          Tests
+yl5i  -    ready     99          API
+$ oneplan dep add h22c yl5i
+h22c  tasks/tests.md
+$ oneplan ready
+yl5i API local planning=ready [ready] [99]
+```
+
+Your IDs will differ. Use `oneplan explain h22c` to see why a task is
+waiting. For scripts, read `id` from `create --json` or from each task in
+`list --json`. A draft's JSON `key` is its short ID until publication.
+
 ## Find work to start
 
-Run `oneplan ready` to see which tasks can start. Use `oneplan ready --limit 3` for the first three after ranking. Zero returns the entire queue. The first line tells you when Oneplan last checked the remote data. Run `oneplan pull` to refresh it before assigning work.
+Run `oneplan ready` to see which tasks can start. Use `oneplan ready --limit 3` for the first three after ranking. Zero returns the entire queue. When a snapshot exists, the first line of the queue shows its timestamp. Run `oneplan pull` to refresh it before assigning work.
 
 ```text
 snapshot 2026-12-30T12:00:00Z
@@ -169,7 +196,12 @@ TASK-7 Check metrics open planning=ready [ready] [97]
 
 Here `open` is the execution state from the snapshot. The local assessment is `planning=ready`. The marker `[ready]` means the task passed all the checks. The final brackets show the importance path.
 
-A task must be published, in the selection, open, marked ready locally, free of conflicts and have no children. It must be unassigned or assigned to you. Work already in progress stays out of the queue.
+A local task marked `ready` can enter the queue before publication, without
+a Tracker account. It must have no children or unresolved blockers. Local
+blockers stay in effect until you remove the dependency or Tracker confirms
+closure. For published tasks Oneplan also requires a verified open issue in
+the selection, free of conflicts and unassigned or assigned to you. Work
+already in progress stays out of the queue.
 
 Use `oneplan blocked` to see exclusions or `oneplan explain TASK-7` to inspect one decision. Only confirmed closure clears a dependency. A child inherits its ancestors’ dependencies. An open parent alone does not block the child. If a parent depends on a Story, closing the Story’s children leaves that dependency in force until the Story itself closes.
 
@@ -479,6 +511,15 @@ Keep secrets in environment variables and refer to them by name in
 [Tracker configuration](/tracker). Task documents and snapshots can contain
 private work data. Initialization ignores the two service directories in
 Git. Choose which other files to commit and back up independently.
+
+## Identify a task
+
+Oneplan generates `oneplan_id` in the YAML when creating or importing
+a task. Keep this local field when renaming or publishing. When copying a
+file to start a new draft, remove its ID and remote key. Duplicate IDs
+stop the command. Files without IDs get a repeatable ID based on their
+path until Oneplan saves the file. Renaming before that save can change
+the ID. Update relative links when moving files.
 
 ## Write a task
 
