@@ -2,10 +2,12 @@ package workspace
 
 import (
 	"fmt"
-	"github.com/alekzonder/oneplan/internal/planning"
-	"github.com/alekzonder/oneplan/pkg/module"
+
 	"maps"
 	"slices"
+	"strconv"
+
+	"github.com/alekzonder/oneplan/pkg/module"
 )
 
 func (w *Workspace) preflight(k string) error {
@@ -13,9 +15,7 @@ func (w *Workspace) preflight(k string) error {
 	if e == nil || w.Records[k].Task == nil {
 		return fmt.Errorf("missing base or snapshot; run pull")
 	}
-	if len(e.Conflicts) > 0 {
-		return fmt.Errorf("resolve conflicts first")
-	}
+
 	t := w.normalized(w.Docs[k])
 	for f, m := range w.Fields {
 		if !localField(f) && m == "pull" && !equal(t[f], e.Base[f]) {
@@ -51,6 +51,15 @@ func (w *Workspace) outgoing(d *Document) Task {
 	}
 	return t
 }
+func (w *Workspace) request(k string, changes Task) module.Request {
+	r := w.Records[k]
+	d := w.Docs[k]
+	if len(changes) == 1 && changes["importance"] != nil {
+		d = &Document{Task: r.Task}
+	}
+	return module.Request{Task: w.outgoing(d), Before: r.Task, Changes: changes, Version: r.Version, Links: r.Links}
+}
+
 func (w *Workspace) send(c Caller, k string, changes Task) error {
 	if len(changes) == 0 {
 		return nil
@@ -61,9 +70,9 @@ func (w *Workspace) send(c Caller, k string, changes Task) error {
 		return err
 	}
 	if !equal(r.Task, w.Records[k].Task) || r.Version != w.Records[k].Version || !maps.Equal(r.Links, w.Records[k].Links) {
-		return fmt.Errorf("remote changed; run pull")
+		return ErrDrift
 	}
-	req := module.Request{Task: w.outgoing(d), Changes: changes, Version: r.Version, Links: r.Links}
+	req := w.request(k, changes)
 	if _, err = c.Call("validate", req); err != nil {
 		return err
 	}
@@ -75,6 +84,7 @@ func (w *Workspace) send(c Caller, k string, changes Task) error {
 		return err
 	}
 	after.Selected = w.Records[k].Selected
+	after.Descendant = w.Records[k].Descendant
 	for field, mode := range w.Fields {
 		if _, changed := changes[field]; !changed && mode == "bidirectional" && !equal(r.Task[field], after.Task[field]) {
 			return fmt.Errorf("concurrent change to %s; pull before retrying", field)
@@ -89,10 +99,16 @@ func (w *Workspace) send(c Caller, k string, changes Task) error {
 		}
 	}
 	for f, v := range changes {
-		e.Base[f] = v
 		if f == "importance" {
-			e.Target = nil
+			if e.Target == nil {
+				// A neighbor can move temporarily even when its final position was unchanged.
+				slot, _ := strconv.Atoi(text(e.Base[f]))
+				e.Target = &slot
+			} else if equal(*e.Target, v) {
+				e.Target = nil
+			}
 		}
+		e.Base[f] = v
 	}
 	w.Records[k] = after
 	w.remember(d, e)
@@ -102,102 +118,18 @@ func (w *Workspace) send(c Caller, k string, changes Task) error {
 	w.Log = append(w.Log, fmt.Sprintf("sent %s %v", k, keys(changes)))
 	return w.cache()
 }
-func (w *Workspace) batch(only string) (map[string]Task, bool) {
-	jobs := map[string]Task{}
-	graph := map[string]Task{}
-	for k, r := range w.Records {
-		graph[k] = maps.Clone(r.Task)
-	}
-	safe := true
-	for _, k := range keys(w.Docs) {
-		if (only != "" && only != k) || text(w.Docs[k].Task["key"]) == "" {
-			continue
-		}
-		changes := w.changes(k)
-		if err := w.preflight(k); err != nil {
-			w.problem(k, err)
-			if changes["depends_on"] != nil {
-				safe = false
-			}
-			continue
-		}
-		if len(changes) == 0 {
-			continue
-		}
-		t := w.normalized(w.Docs[k])
-		if err := w.checkRefs(t); err != nil {
-			w.problem(k, err)
-			safe = false
-			continue
-		}
-		if changes["parent"] != nil {
-			changes["parent"] = t["parent"]
-			// Retain the old parent until all intermediate edges have been checked.
-			graph[k]["depends_on"] = edges(nil, []string{text(t["parent"])}, list(graph[k]["depends_on"]))
-		}
-		if changes["depends_on"] != nil {
-			changes["depends_on"] = t["depends_on"]
-			graph[k]["depends_on"] = edges(nil, list(t["depends_on"]), list(graph[k]["depends_on"]))
-		}
-		jobs[k] = changes
-	}
-	for _, cycle := range planning.Cycles(graph) {
-		for _, k := range cycle {
-			if jobs[k] != nil {
-				w.problem(k, fmt.Errorf("intermediate cycle %v", cycle))
-				delete(jobs, k)
-				safe = false
-			}
-		}
-	}
-	return jobs, safe
-}
 func (w *Workspace) Push(c Caller, only string) error {
-	jobs, safe := w.batch(only)
-	if only == "" {
-		w.verifyOrders(c, jobs)
+	var args []string
+	if only != "" {
+		args = []string{only}
 	}
-	failedOrder := map[string]bool{}
-	removals := map[string]Task{}
-	for _, k := range keys(jobs) {
-		changes := jobs[k]
-		deps := changes["depends_on"]
-		delete(changes, "depends_on")
-		if failedOrder[w.group(k)] {
-			delete(changes, "importance")
-		}
-		if err := w.send(c, k, changes); err != nil {
-			if changes["importance"] != nil {
-				failedOrder[w.group(k)] = true
-			}
-			w.problem(k, err)
-			safe = false
-			continue
-		}
-		if deps == nil {
-			continue
-		}
-		current := list(w.Records[k].Task["depends_on"])
-		union := edges(nil, current, list(deps))
-		if !slices.Equal(union, sorted(current)) {
-			if err := w.send(c, k, Task{"depends_on": union}); err != nil {
-				w.problem(k, err)
-				safe = false
-				continue
-			}
-		}
-		if !slices.Equal(union, sorted(list(deps))) {
-			removals[k] = Task{"depends_on": deps}
-		}
+	s, err := w.Scope(args, "", false)
+	if err != nil {
+		return err
 	}
-	for _, k := range keys(removals) {
-		if !safe {
-			w.problem(k, fmt.Errorf("retained old links after preflight or write failure"))
-			continue
-		}
-		if err := w.send(c, k, removals[k]); err != nil {
-			w.problem(k, err)
-		}
+	b := w.Prepare(c, s)
+	if err = w.Execute(c, b); err != nil {
+		w.problem("push", err)
 	}
 	return nil
 }
@@ -285,7 +217,7 @@ func (w *Workspace) bind(c Caller, id, k string, created Task) error {
 		return err
 	}
 	set(w.Entries[k].Base, "importance", r.Task["importance"])
-	w.Entries[k].Visible = r.Selected
+	w.Entries[k].Visible = r.Selected || r.Descendant
 	delete(w.Pending, id)
 	w.Log = append(w.Log, "published "+k)
 	if err = w.Organize(false); err != nil {
