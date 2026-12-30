@@ -2,6 +2,13 @@
 title: Installation and updates
 ---
 
+## Before updating
+
+Version 0.3.0 requires a fresh [workspace](/workspace) and a module
+using [protocol 2](/protocol). There is no migration. Keep an older
+CLI and its matching module in a separate directory if you need to
+work with older plans.
+
 ## Build locally
 
 From the repository root, use Go 1.26.5 and Make.

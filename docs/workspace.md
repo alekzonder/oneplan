@@ -4,65 +4,130 @@ title: Workspace and recovery
 
 ## Start a plan
 
-Run `oneplan init` in the directory that should hold the plan. Commands
-search upward for the nearest `.oneplan/`. A repeat initialization
-reuses that workspace and preserves existing settings. For two independent
-connections, initialize sibling directories.
+Run `oneplan init` in a new empty directory. Version 0.3.0 has no
+migration from older plans. Leave those workspaces in place. Commands
+search upward for the nearest regular `oneplan.yaml`, so you can work
+from any task directory. Repeating initialization preserves your settings.
 
-| Path inside `.oneplan/` | Contents |
+| Path | Contents |
 | --- | --- |
-| `config.yaml` | One module name and its parameters, including selection queries |
-| `tasks/` | One Markdown file for each task or draft |
-| `projects/` | Local project notes, decisions and research |
+| `oneplan.yaml` | One module name and its parameters, including selection queries |
+| `projects/` | Project directories and their descendants |
+| `tasks/` | Standalone tasks and their descendants |
 | `ideas/` | Free-form notes outside the task list |
-| `.state/` | Last agreed values, file bindings and pending operations |
-| `.cache/` | Last complete snapshot for offline planning |
+| `completed/` | Finished and cancelled work by year |
+| `.oneplan/state/` | Agreed values, file bindings, pending publication and reordering |
+| `.oneplan/cache/` | Rebuildable data including the last complete snapshot |
 
-Keep secrets in environment variables and refer to them by name in
-[Tracker configuration](/tracker). Task documents and snapshots can contain
-private work data. Initialization ignores the two service directories in
-Git. Choose which other files to commit and back up independently.
+Initialization adds the service directory to Git ignores and preserves
+existing rules. Keep credentials in the environment and use variable
+references in [Tracker configuration](/tracker). Review documents,
+settings and notes for sensitive content before committing. After a
+clone, [rebuild the baseline](/sync) before pushing.
 
-## Identify a task
+For VS Code, initialization sets `"explorer.sortOrder": "mixed"` in
+`.vscode/settings.json` if it can create the file. Add the setting yourself
+if the file already exists. This interleaves files and folders by name.
 
-Oneplan generates `oneplan_id` in the YAML when creating or importing
-a task. Keep this local field when renaming or publishing. When copying a
-file to start a new draft, remove its ID and remote key. Duplicate IDs
-stop the command. Files without IDs get a repeatable ID based on their
-path until Oneplan saves the file. Renaming before that save can change
-the ID. Update relative links when moving files.
+## Read the tree
 
-## Write a task
+This sample project contains a story, two tasks and a design note.
+The backup task has its own sequence.
 
-Save this example as `.oneplan/tasks/metrics.md`. The YAML describes
-the task and the Markdown body supplies its description.
+```console
+$ find projects tasks -type f | sort
+projects/0001-payment-refunds-ez4l/0000-project.md
+projects/0001-payment-refunds-ez4l/0001-refund-api-4m4f/0000-story.md
+projects/0001-payment-refunds-ez4l/0001-refund-api-4m4f/0001-implement-refunds-n5uy.md
+projects/0001-payment-refunds-ez4l/0001-refund-api-4m4f/0002-test-refunds-h6pr.md
+projects/0001-payment-refunds-ez4l/0001-refund-api-4m4f/docs/api-design.md
+tasks/0001-restore-a-backup-hr53.md
+```
+
+Each document has a permanent short `id`. Publishing adds a `key`
+and keeps the ID. Use either for task arguments, including both ends
+of a dependency and the sibling named by `move`. Paths cannot identify
+tasks. A draft can be published only by ID.
+
+A project always has a directory. A task, bug, story or epic starts as
+a file. Adding its first child or running `oneplan expand <id>` creates
+a directory with a `0000-<type>.md` document. Its position is on the
+directory. It stays expanded after the last child leaves. Put notes
+and attachments in a `docs/` subdirectory of the owner. Oneplan moves
+them with the owner and skips them when reading tasks.
+
+## Edit a document
+
+The second task in the story depends on the first.
 
 ```markdown
 ---
-title: Count refunds by outcome
+depends_on:
+    - n5uy
+id: h6pr
+importance: 2
+parent: 4m4f
+planning_status: ready
+slug: test-refunds
+status: open
+title: Test refunds
 type: task
-planning_status: draft
-importance: 96
 ---
 
-Report the number of successful and failed refunds each day.
+Check that retrying a request refunds the payment only once.
 ```
 
-Use a published key such as `SHOP-42` for a remote dependency or a
-relative path such as `./fixture.md` for a nearby draft. A path is
-relative to the referencing file. Use `parent` to represent hierarchy
-and `depends_on` for blocking work. A folder name carries no rank or
-parent relationship. Keep one file per key, even across renames.
+Edit the description below the YAML. Keep `id` and any `key` intact.
+Use `parent` for hierarchy and `depends_on` for blockers. Each link
+accepts an ID or a key. Changing a filename alone cannot change a parent.
+A parent known only to the snapshot can leave a branch under `tasks/`
+with a warning until its document is available.
+
+Use `--slug` on create or update to give the path a short English name.
+Otherwise Oneplan derives it from the title, using hyphens and
+transliterating Russian. Supply a slug if no usable characters remain.
+Changing the title preserves the slug. Keep path separators out of slugs.
+
+## Change the order
+
+Active siblings have consecutive `importance` values starting at 1.
+Root projects and standalone tasks have separate sequences. Numbers use
+at least four digits, widening together once a group exceeds 9,999 entries.
+
+- Create without a position to append. Use `--importance 1` to insert
+  first. A position beyond the end appends.
+- Use `oneplan move <id> --first`, `--last`, `--before <sibling>` or
+  `--after <sibling>`. Use `oneplan update <id> --parent <parent>` to
+  change branches.
+- In YAML, change just the task you want to move. For example, changing
+  the third position to 1 moves it ahead of the first two tasks.
+
+CLI edits organize the tree automatically. After direct edits, run
+`oneplan check` and `oneplan organize --dry-run` to inspect discrepancies
+and proposed changes. Apply with `oneplan organize`. Repeating it on an
+unchanged tree does nothing. Resolve duplicate IDs, broken links, cycles
+and file collisions before retrying. Review [synchronization](/sync)
+before changing the order of published tasks.
+
+## Find completed work
+
+[Finishing or cancelling](/planning) moves the document into
+`completed/<year>/` under its ancestor names without active position
+prefixes. The year comes from `completed_at` in UTC. Oneplan uses a
+provider timestamp when available and otherwise records when it first
+observes completion. Within each group, completion time determines order,
+with ID breaking ties. Different years can hold different parts of a
+branch. Active children of a closed parent keep their place under its
+directory. The parent document appears only in the archive.
 
 ## Recover a plan
 
 - **Deleted draft or unsent changes.** Restore the file from Git or a
   backup. A snapshot cannot recover text that only existed locally.
 - **Missing published file.** Run `oneplan pull` with access to the
-  original task. Oneplan can restore it from the current card and saved
-  local fields. Removing a file never requests remote deletion.
-- **Missing snapshot.** Run `oneplan pull` before using the ready queue.
-  Keep `.state/` intact. It contains the baseline for the next comparison.
+  original task. Removing a file never requests remote deletion.
+- **Missing snapshot.** Run `oneplan pull` before using the published
+  queue. Preserve `.oneplan/state/` for the next comparison.
 - **Missing baseline or interrupted publication.** Preserve a copy of the
   workspace. Inspect the remote card and `oneplan status` before retrying.
   Follow [synchronization and recovery](/sync) to reconcile differences.

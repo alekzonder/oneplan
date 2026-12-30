@@ -8,25 +8,28 @@ work offline.
 
 ```console
 $ oneplan ready
-snapshot 2026-12-30T08:30:00Z
-SHOP-43 Count failed payments open planning=ready [ready] [97]
-SHOP-44 Document payment errors open planning=ready [ready] [96]
+hr53 Restore a backup open planning=ready [ready] [1]
+n5uy Implement refunds open planning=ready [ready] [1 1 1]
 
-$ oneplan explain SHOP-42
-snapshot 2026-12-30T08:30:00Z
-SHOP-42 Implement refunds open planning=ready [98] -> SHOP-41 | SHOP-42 waits for SHOP-41 (in_progress)
+$ oneplan explain h6pr
+h6pr Test refunds open planning=ready [1 1 2] -> n5uy | h6pr waits for n5uy (open)
 ```
 
-SHOP-42 ranks above both tasks in the queue. Its description is ready,
-but the refund API is still in progress. Once SHOP-41 closes and you run
-`oneplan pull`, SHOP-42 moves to the front without anyone changing its rank.
+The tests are specified and waiting for the implementation. Running
+`oneplan done n5uy` archives the implementation and brings the tests into
+the queue. The numbers in brackets show each task’s position from the
+root down, with 1 first.
 
 ## How it works
 
-- **One Markdown file per task.** `oneplan pull` fetches the issues matching
-  your queries and writes them to `.oneplan/tasks/`. Edit a file in your
-  usual editor. A draft stays local until you publish it. The same file
-  then holds its Tracker key and any edits you make later.
+- **One Markdown file per task.** Open the plan in your editor. Numbered
+  files and directories in `projects/` and `tasks/` show the hierarchy
+  and order. Keep notes in a task’s `docs/` directory. Commit the plan
+  to Git with the generated `.gitignore` to exclude local state.
+- **YAML determines the layout.** Edit the parent or position in the file,
+  preview with `oneplan organize --dry-run` and run `oneplan organize`.
+  CLI edits organize automatically. Finished and cancelled work goes to
+  `completed/`. Run `oneplan list --all` to include it.
 - **Readiness and priority are separate.** You decide when a task is
   well specified. Oneplan checks its execution status, assignee, subtasks
   and blockers, including blockers inherited from parents. It ranks the
@@ -34,7 +37,7 @@ but the refund API is still in progress. Once SHOP-41 closes and you run
   which branches can run in parallel.
 - **Changes travel both ways.** `oneplan sync` pulls and then pushes changes
   to published tasks. If you edit the description while a teammate changes
-  the priority, both changes survive. If you both rewrite the description,
+  the title, both changes survive. If you both rewrite the description,
   Oneplan flags the conflict and continues with independent tasks.
 - **Oneplan plans, modules synchronize.** Each workspace uses one module.
   The bundled `oneplan-yandex-tracker` executable talks to Tracker and
@@ -42,6 +45,9 @@ but the refund API is still in progress. Once SHOP-41 closes and you run
   comparisons and planning. Nothing runs in the background.
 
 ## Quick start
+
+**Version 0.3.0 requires a new workspace.** Leave older plans in place
+and start in a fresh directory. There is no migration.
 
 On Linux or macOS (amd64 or arm64), install the latest
 [release](https://github.com/alekzonder/oneplan/releases/latest) and the
@@ -51,19 +57,22 @@ bundled Tracker module.
 curl -fsSL https://raw.githubusercontent.com/alekzonder/oneplan/main/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 
-mkdir -p ~/my-plan
-cd ~/my-plan
+mkdir ~/my-plan && cd ~/my-plan
 oneplan init
-oneplan create "Count failed payments" --importance 97
-oneplan show tasks/count-failed-payments.md
+oneplan create "Restore a backup" --planning-status ready
+oneplan list
+oneplan ready
 ```
 
-Each task gets a short ID. Run `oneplan list` to find it, then use
-`oneplan update <id> --planning-status ready` to put an unblocked draft
-in the local queue. You can work on that draft without an account. To connect Tracker, set
-`TRACKER_TOKEN` and `TRACKER_ORG_ID` in your environment using your
+Use the short ID from `oneplan list` with `oneplan show <id>`,
+`oneplan start <id>` and `oneplan done <id>`. Reopen with
+`oneplan reopen <id>`. A draft stays local until you publish it.
+
+## Connect Tracker
+
+Set `TRACKER_TOKEN` and `TRACKER_ORG_ID` in your environment using your
 [Tracker credentials](https://alekzonder.github.io/oneplan/tracker).
-Edit `.oneplan/config.yaml`, replacing `SHOP` with your queue.
+Edit `oneplan.yaml`, replacing `SHOP` with your queue.
 
 ```yaml
 module: yandex-tracker
@@ -89,7 +98,7 @@ oneplan explain SHOP-42
 
 New imports start with `planning_status: unknown`. Your assessment stays
 local. When you want to create a Tracker issue from the draft, run
-`oneplan publish tasks/count-failed-payments.md`.
+`oneplan publish <id>`.
 
 **`oneplan sync` writes to Tracker.** To review changes first, run
 `oneplan pull`, then `oneplan diff`, then `oneplan push`.
@@ -101,7 +110,7 @@ The documentation is published at <https://alekzonder.github.io/oneplan/>.
 | Guide | What it covers |
 | --- | --- |
 | [Installation and updates](https://alekzonder.github.io/oneplan/installation) | Install the CLI and modules, pin a version, update or roll back |
-| [Workspace](https://alekzonder.github.io/oneplan/workspace) | Markdown, relative links, local state and file recovery |
+| [Workspace](https://alekzonder.github.io/oneplan/workspace) | Markdown, positions, stable IDs, archives and file recovery |
 | [Yandex Tracker](https://alekzonder.github.io/oneplan/tracker) | Authentication, queries, queue settings and writable fields |
 | [Planning](https://alekzonder.github.io/oneplan/planning) | Readiness, ranking, dependencies, parallel work and JSON output |
 | [Synchronization](https://alekzonder.github.io/oneplan/sync) | Publish drafts, review changes, resolve conflicts and recover interrupted writes |
