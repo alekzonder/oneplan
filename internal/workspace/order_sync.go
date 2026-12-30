@@ -13,15 +13,9 @@ func (w *Workspace) ordered(local []string) ([]string, string) {
 	if w.Order == nil {
 		return nil, "module does not support importance"
 	}
-	values := map[string]int{}
-	seen := map[int]bool{}
-	for _, k := range local {
-		n, err := strconv.Atoi(text(w.Entries[k].Base["importance"]))
-		if err != nil || n < w.Order.Min || n > w.Order.Max || seen[n] {
-			return nil, "importance missing, out of range or duplicated"
-		}
-		values[k] = n
-		seen[n] = true
+	values, issues := w.scores(local)
+	if len(issues) > 0 {
+		return nil, issues[0].Message
 	}
 	remote := slices.Clone(local)
 	slices.SortFunc(remote, func(a, b string) int {
@@ -55,9 +49,9 @@ func (w *Workspace) planOrder(local []string) {
 }
 
 type orderState struct {
-	local, common                     []string
-	positions                         []int
-	changed, conflict, clone, pending bool
+	local, common                                                 []string
+	positions                                                     []int
+	changed, conflict, clone, pending, blocked, membershipChanged bool
 }
 
 // Remember membership changes before merge can move a pending sibling to a different group.
@@ -78,7 +72,7 @@ func (w *Workspace) changedGroups(next map[string]Record) map[string]bool {
 
 func (w *Workspace) markDepartures(changed map[string]bool, next map[string]Record) {
 	for k, e := range w.Entries {
-		if w.Docs[k] == nil || e.Target == nil {
+		if w.Docs[k] == nil || e.Target == nil && e.OrderIssue == "" {
 			continue
 		}
 		r := next[k]
@@ -102,11 +96,13 @@ func (w *Workspace) inspectOrder(group []string) orderState {
 		if _, ok := e.Conflicts["importance"]; ok {
 			state.conflict = true
 		}
+		state.blocked = state.blocked || e.OrderIssue != ""
 		state.pending = state.pending || e.Target != nil || e.OrderIssue != ""
 		if w.pulling {
 			state.clone = state.clone || e.cloned
 			e.cloned = false
-			state.changed = state.changed || e.Visible != (r.Selected || r.Descendant) || !equal(e.Base["importance"], r.Task["importance"])
+			state.membershipChanged = state.membershipChanged || e.Visible != (r.Selected || r.Descendant)
+			state.changed = state.changed || state.membershipChanged || !equal(e.Base["importance"], r.Task["importance"])
 			e.Visible = r.Selected || r.Descendant
 			if strings.HasPrefix(w.Docs[k].Path, "completed/") {
 				set(e.Base, "importance", r.Task["importance"])
@@ -134,7 +130,9 @@ func (w *Workspace) syncOrder(group []string, explicit bool) error {
 		}
 		return nil
 	}
-	conflict := s.conflict || s.changed && (explicit || s.pending) && !s.clone
+	// Invalid scores had no usable permutation. Replan against the corrected slots.
+	replan := s.blocked && !s.membershipChanged
+	conflict := s.conflict || !replan && s.changed && (explicit || s.pending) && !s.clone
 	if !conflict {
 		for _, k := range local {
 			set(w.Entries[k].Base, "importance", w.Records[k].Task["importance"])
@@ -154,7 +152,7 @@ func (w *Workspace) syncOrder(group []string, explicit bool) error {
 			}
 		}
 		w.problem(group[0], fmt.Errorf("conflicting sibling order; resolve importance"))
-	} else if explicit && len(local) > 1 {
+	} else if (explicit || replan) && len(local) > 1 {
 		w.planOrder(local)
 	} else if !s.pending && s.changed {
 		remote, _ := w.ordered(local)
@@ -245,6 +243,15 @@ func (w *Workspace) expandOrders(b *Batch) {
 		if selected[g] {
 			groups[g] = true
 		}
+	}
+	for _, d := range w.orderDiagnostics() {
+		if selected[d.Group] && d.Pending {
+			b.OrderDiagnostics = append(b.OrderDiagnostics, d)
+			delete(groups, d.Group)
+		}
+	}
+	if len(b.OrderDiagnostics) > 0 {
+		b.Problems = append(b.Problems, "No changes sent")
 	}
 	for _, g := range keys(groups) {
 		if err := w.expandGroup(b, g); err != nil {
