@@ -62,6 +62,7 @@ For a reorder the preview identifies extra siblings and sends only their
 necessary importance updates. Independent moves stay pending. An ambiguous
 partial reorder requires selecting the affected tasks together.
 
+Send a parent change separately before reordering its new siblings.
 Equal external scores are allowed until you move tasks. Use `oneplan check`
 to see affected siblings. If a selected move needs duplicate, missing or
 invalid scores, Oneplan keeps the local order and stops the entire send

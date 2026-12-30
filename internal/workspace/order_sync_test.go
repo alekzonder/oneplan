@@ -169,10 +169,21 @@ func TestMoveBetweenRemoteGroups(t *testing.T) {
 	w.Fields["parent"] = "bidirectional"
 	f.records["B"].Task["parent"] = "A"
 	mustSync(t, w.Pull(f))
-	mustSync(t, w.Edit("update", "C", Task{"parent": "A", "importance": 2}))
+	if err := w.Edit("update", "C", Task{"parent": "A", "importance": 2}); err == nil || !strings.Contains(err.Error(), "parent") {
+		t.Fatal(err)
+	}
+	w.Close()
+	w = openStorage(t)
+	mustSync(t, w.Edit("update", "C", Task{"parent": "A"}))
 	mustSync(t, w.Push(f, ""))
-	if f.records["B"].Task["importance"] != 7 || f.records["C"].Task["importance"] != 3 || w.Entries["B"].OrderIssue == "" {
+	if f.records["C"].Task["parent"] != "A" || f.records["B"].Task["importance"] != 7 || f.records["C"].Task["importance"] != 3 {
 		t.Fatal(f, w.Problems)
+	}
+	mustSync(t, w.Pull(f))
+	mustSync(t, w.Move("C", "last", ""))
+	mustSync(t, w.Push(f, ""))
+	if len(w.Problems) > 0 {
+		t.Fatal(w.Problems)
 	}
 }
 
