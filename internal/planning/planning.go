@@ -10,7 +10,10 @@ import (
 	"github.com/alekzonder/oneplan/pkg/module"
 )
 
+type Change struct{ From, To string }
+
 type View struct {
+	Layout    map[string]Change
 	Aliases   map[string]string
 	Local     map[string]module.Task
 	Remote    map[string]module.Record
@@ -20,6 +23,7 @@ type View struct {
 }
 
 type row struct {
+	issues   []string
 	ID       string      `json:"id,omitempty"`
 	Key      string      `json:"key"`
 	Title    string      `json:"title"`
