@@ -18,13 +18,22 @@ func projectKey(t module.Task) string {
 }
 
 // Rank the complete snapshot before restricting candidates to a project.
-func (v View) externalPositions() map[string]int {
+func (v View) externalPositions(tasks map[string]module.Task) map[string]int {
+	primary := map[string]bool{}
+	for _, task := range tasks {
+		if parent(task) == "" {
+			primary[projectKey(task)] = true
+		}
+	}
 	groups := map[string][]string{}
 	scores := map[string]int{}
 	ids := map[string]string{}
 	for k, r := range v.Remote {
 		p := cmp.Or(parent(r.Task), projectKey(r.Task))
 		if strings.HasPrefix(k, "project:") {
+			if !primary[k] {
+				continue
+			}
 			p = "projects"
 		}
 		groups[p] = append(groups[p], k)

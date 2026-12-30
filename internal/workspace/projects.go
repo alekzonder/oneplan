@@ -113,6 +113,9 @@ func projectCommand(asJSON *bool) *cobra.Command {
 	return project
 }
 func runProject(cmd *cobra.Command, args []string, asJSON bool) error {
+	if args[0] == "" {
+		return fmt.Errorf("task ID or key is required")
+	}
 	tree, _ := cmd.Flags().GetBool("tree")
 	skip, _ := cmd.Flags().GetBool("skip-unavailable")
 	if skip && !tree {
