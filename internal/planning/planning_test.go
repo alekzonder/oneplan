@@ -74,13 +74,13 @@ func TestQueue(t *testing.T) {
 	v.add("B1.1", "B1", 99)
 	v.add("B1.2", "B1", 98)
 	v.add("TASK-7", "", 97)
-	expectReady(t, v, "A1.4", "B1.1", "B1.2", "TASK-7")
+	expectReady(t, v, "TASK-7", "B1.2", "B1.1", "A1.4")
 	v.state("A1.1", "closed")
-	expectReady(t, v, "A1.2", "A1.4", "B1.1", "B1.2", "TASK-7")
+	expectReady(t, v, "TASK-7", "B1.2", "B1.1", "A1.4", "A1.2")
 	v.add("urgent", "B", 105)
 	v.add("urgent2", "A", 100)
 	v.add("unknown", "", 110, "missing")
-	expectReady(t, v, "urgent", "urgent2", "A1.2", "A1.4", "B1.1", "B1.2", "TASK-7")
+	expectReady(t, v, "TASK-7", "B1.2", "B1.1", "urgent", "A1.4", "A1.2", "urgent2")
 }
 
 func TestUnconfirmedRemoval(t *testing.T) {
@@ -119,8 +119,8 @@ func TestTreeAndDependencyViews(t *testing.T) {
 	v.add("A", "", 99)
 	v.add("B", "A", 98, "C")
 	v.add("C", "", 97)
-	v.Local["tasks/draft.md"] = module.Task{"parent": "B"}
-	if got := run(t, v, "tree").Tasks; len(got) != 4 || got[2].Key != "tasks/draft.md" || got[2].Depth != 2 {
+	v.Local["t123"] = module.Task{"parent": "B"}
+	if got := run(t, v, "tree").Tasks; len(got) != 4 || got[3].Key != "t123" || got[3].Depth != 2 {
 		t.Fatal(got)
 	}
 	if got := run(t, v, "tree", "--tracker").Tasks; len(got) != 3 {
@@ -143,16 +143,16 @@ func TestProjectPathsAndAssignment(t *testing.T) {
 	v.Remote["assigned"].Task["assignee"] = "me"
 	v.add("conflict", "", 99)
 	v.Conflicts = map[string]string{"conflict": "title"}
-	expectReady(t, v, "first", "second", "ambiguous")
+	expectReady(t, v, "second", "first", "ambiguous")
 	r := v.Remote["assigned"]
 	r.Mine = true
 	v.Remote["assigned"] = r
-	expectReady(t, v, "first", "assigned", "second", "ambiguous")
+	expectReady(t, v, "second", "assigned", "first", "ambiguous")
 }
 
 func TestDraftAndTrackerTree(t *testing.T) {
 	v := snapshot()
-	v.Local["tasks/new.md"] = module.Task{"title": "new", "planning_status": "draft", "importance": 98}
+	v.Local["t123"] = module.Task{"title": "new", "planning_status": "draft", "status": "open", "importance": 101}
 	if got := run(t, v, "check").Tasks; len(got) != 0 {
 		t.Fatal(got)
 	}
@@ -195,7 +195,7 @@ func TestPlanningFilters(t *testing.T) {
 	v.add("branch", "root", 98)
 	v.add("leaf", "branch", 97)
 	v.add("A", "", 96)
-	if got := run(t, v, "ready", "--limit", "1").Tasks; len(got) != 1 || got[0].Key != "leaf" {
+	if got := run(t, v, "ready", "--limit", "1").Tasks; len(got) != 1 || got[0].Key != "A" {
 		t.Fatal(got)
 	}
 	if got := run(t, v, "tree", "--depth", "1").Tasks; len(got) != 3 || got[2].Key != "branch" {
@@ -255,12 +255,11 @@ func TestGraphUnknownAndInheritedCycle(t *testing.T) {
 		}
 	}
 }
-func TestProjectTreeAndLegacyRank(t *testing.T) {
+func TestProjectTreeAndOrdinaryRank100(t *testing.T) {
 	v := snapshot()
 	v.Remote["project:7"] = module.Record{Task: module.Task{"key": "project:7", "type": "project", "importance": 98}}
 	v.add("OLD", "", 100)
 	v.add("NEW", "", 99)
-	v.Local["OLD"]["tracker"] = "https://tracker.yandex.ru/OLD"
 	for _, task := range []module.Task{v.Local["OLD"], v.Remote["OLD"].Task} {
 		task["projects"] = []string{"project:7"}
 	}
@@ -268,8 +267,90 @@ func TestProjectTreeAndLegacyRank(t *testing.T) {
 	if len(rows) != 2 || rows[1].Depth != 1 || rows[1].Parent != "" {
 		t.Fatal(rows)
 	}
-	expectReady(t, v, "NEW", "OLD")
-	if len(run(t, v, "explain", "OLD").Tasks[0].Warnings) == 0 {
-		t.Fatal("missing legacy rank warning")
+	expectReady(t, v, "OLD", "NEW")
+	if len(run(t, v, "explain", "OLD").Tasks[0].Warnings) != 0 {
+		t.Fatal("unexpected warning for rank 100")
 	}
+}
+
+func TestLocalExecutionAndHistory(t *testing.T) {
+	v := snapshot()
+	v.Local["gate"] = module.Task{"id": "gate", "status": "in_progress", "importance": 1, "planning_status": "ready"}
+	v.Local["wait"] = module.Task{"id": "wait", "status": "open", "importance": 2, "planning_status": "ready", "depends_on": []string{"gate"}}
+	expectReady(t, v)
+	v.Local["gate"]["status"] = "cancelled"
+	expectReady(t, v)
+	if got := run(t, v, "list").Tasks; len(got) != 1 || got[0].ID != "wait" {
+		t.Fatal(got)
+	}
+	v.Local["gate"]["status"] = "done"
+	expectReady(t, v, "wait")
+	if got := run(t, v, "list", "--completed").Tasks; len(got) != 1 || got[0].State != "done" {
+		t.Fatal(got)
+	}
+	if got := run(t, v, "list", "--all").Tasks; len(got) != 2 {
+		t.Fatal(got)
+	}
+	if got := run(t, v, "graph", "wait").Tasks; len(got) != 2 || got[0].State != "done" || !got[1].Ready {
+		t.Fatal(got)
+	}
+}
+
+func TestRemoteCompletionAndChildren(t *testing.T) {
+	v := snapshot()
+	v.add("P", "", 1)
+	v.add("C", "P", 1)
+	v.add("A", "", 2, "C")
+	v.state("C", "cancelled")
+	expectReady(t, v)
+	v.state("C", "closed")
+	expectReady(t, v, "A")
+	if got, _ := v.query("check", "", options{}); len(got.Tasks) != 1 || got.Tasks[0].Key != "P" {
+		t.Fatal(got)
+	}
+	v.state("P", "closed")
+	v.state("C", "open")
+	v.Local["C"]["status"] = "done"
+	v.Remote["C"].Task["status"] = "new"
+	expectReady(t, v, "C")
+	if got, _ := v.query("check", "", options{}); len(got.Tasks) != 2 {
+		t.Fatal(got)
+	}
+	if got := run(t, v, "list", "--completed").Tasks; len(got) != 1 || got[0].Key != "P" {
+		t.Fatal(got)
+	}
+}
+
+func TestLocalPositionsAndIDs(t *testing.T) {
+	v := snapshot()
+	v.add("A", "", 15)
+	v.add("B", "", 7)
+	v.add("C", "", 3)
+	v.Local["A"]["id"], v.Local["A"]["importance"] = "zzzz", 1
+	v.Local["B"]["id"], v.Local["B"]["importance"] = "aaaa", 1
+	v.Local["C"]["id"], v.Local["C"]["importance"] = "bbbb", 10001
+	expectReady(t, v, "B", "A", "C")
+	for _, cmd := range []string{"list", "tree", "graph"} {
+		if got := run(t, v, cmd).Tasks; got[0].ID != "aaaa" || got[2].ID != "bbbb" {
+			t.Fatal(cmd, got)
+		}
+	}
+	run(t, v, "check")
+}
+
+func TestCheckAliasAndLayout(t *testing.T) {
+	v := snapshot()
+	v.add("SHOP-1", "", 1)
+	v.Local["SHOP-1"]["id"] = "abcd"
+	v.Aliases = map[string]string{"abcd": "SHOP-1"}
+	v.Warnings = map[string]string{"SHOP-1": "run organize"}
+	if task := run(t, v, "show", "abcd").Tasks[0]; task.ID != "abcd" || task.Key != "SHOP-1" {
+		t.Fatal(task)
+	}
+	if got, err := v.query("check", "", options{}); err != nil || len(got.Tasks) != 1 || !slices.Contains(got.Tasks[0].Warnings, "run organize") {
+		t.Fatal(got, err)
+	}
+	v.Local["gate"] = module.Task{"id": "gate", "status": "closed", "importance": 2}
+	v.Local["SHOP-1"]["depends_on"] = []string{"gate"}
+	expectReady(t, v)
 }

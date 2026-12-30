@@ -36,7 +36,6 @@ type row struct {
 	Depth    int         `json:"depth,omitempty"`
 	Stage    int         `json:"stage,omitempty"`
 	Task     module.Task `json:"task,omitempty"`
-	boost    int
 }
 
 func parent(t module.Task) string { return module.Text(t["parent"]) }
@@ -82,16 +81,53 @@ func (v View) snapshot() map[string]module.Task {
 func (v View) draft(k string) bool {
 	return v.Local[k] != nil && module.Text(v.Local[k]["key"]) == ""
 }
-func (v View) assess(key string, parents map[string]bool) row {
+
+func (v View) execution(k string) string {
+	if v.draft(k) {
+		switch status := module.Text(v.Local[k]["status"]); status {
+		case "open", "in_progress", "done", "cancelled":
+			return status
+		default:
+			return "unknown"
+		}
+	}
+	return cmp.Or(v.Remote[k].State, "unknown")
+}
+
+func completed(state string) bool {
+	return state == "closed" || state == "cancelled" || state == "done"
+}
+
+type children struct{ active bool }
+
+func (v View) children() map[string]children {
+	out := map[string]children{}
+	add := func(p, k string) {
+		if p == "" {
+			return
+		}
+		out[p] = children{active: out[p].active || !completed(v.execution(k))}
+	}
+	for k, r := range v.Remote {
+		add(parent(r.Task), k)
+		for _, child := range r.Children {
+			add(k, child)
+		}
+	}
+	for k, t := range v.Local {
+		add(parent(t), k)
+	}
+	return out
+}
+
+func (v View) assess(key string, parents map[string]children) row {
 	l := v.Local[key]
 	r, ok := v.Remote[key]
-	item := row{Key: key, Title: module.Text(l["title"]), State: r.State, Planning: module.Text(l["planning_status"]), Parent: parent(l)}
+	item := row{ID: module.Text(l["id"]), Key: key, Title: module.Text(l["title"]), State: v.execution(key), Planning: module.Text(l["planning_status"]), Parent: parent(l)}
 	if l == nil {
 		item.Title = module.Text(r.Task["title"])
 		item.Parent = parent(r.Task)
 		item.Context = !r.Selected
-	}
-	if l == nil {
 		item.Reasons = append(item.Reasons, "missing document")
 	}
 	if item.Planning != "ready" {
@@ -100,13 +136,16 @@ func (v View) assess(key string, parents map[string]bool) row {
 	if !v.draft(key) && (!ok || !r.Selected) {
 		item.Reasons = append(item.Reasons, "outside snapshot selection")
 	}
-	if v.draft(key) {
-		item.State = "local"
-	} else if r.State != "open" {
+	if item.State != "open" {
 		item.Reasons = append(item.Reasons, "execution state is not open")
 	}
-	if len(r.Children) > 0 || parents[key] {
+	if c, has := parents[key]; has {
 		item.Reasons = append(item.Reasons, "has children")
+		if completed(item.State) && c.active {
+			item.Warnings = append(item.Warnings, "completed parent has active children")
+		} else if !completed(item.State) && !c.active {
+			item.Warnings = append(item.Warnings, "all children completed, review parent status")
+		}
 	}
 	if module.Text(r.Task["assignee"]) != "" && !r.Mine {
 		item.Reasons = append(item.Reasons, "assigned to someone else")
@@ -115,14 +154,14 @@ func (v View) assess(key string, parents map[string]bool) row {
 		item.Warnings = append(item.Warnings, warning)
 	}
 	if ok && l != nil {
-		for _, field := range []string{"title", "description", "type", "importance"} {
+		for _, field := range []string{"title", "description", "type", "status"} {
 			if module.Text(l[field]) != module.Text(r.Task[field]) {
 				item.Warnings = append(item.Warnings, "local change to "+field)
 			}
 		}
 	}
 	v.blockers(&item)
-	if ok || v.draft(key) && l["importance"] != nil {
+	if ok || l != nil {
 		v.rank(&item)
 	}
 	item.Ready = len(item.Reasons) == 0
@@ -174,13 +213,8 @@ func (v View) blockers(item *row) {
 				}
 				links[dep] = true
 				item.Depends = append(item.Depends, dep)
-				state := v.Remote[dep].State
-				if v.draft(dep) {
-					state = "local"
-				} else if state == "" {
-					state = "unknown"
-				}
-				if state != "closed" || v.Conflicts[dep] != "" {
+				state := v.execution(dep)
+				if state != "closed" && state != "done" || v.Conflicts[dep] != "" {
 					item.Reasons = append(item.Reasons, k+" waits for "+dep+" ("+state+")")
 				}
 			}
@@ -199,23 +233,21 @@ func (v View) rank(item *row) {
 	known := true
 	for k := item.Key; k != "" && !seen[k]; {
 		seen[k] = true
-		task := v.Remote[k].Task
-		if v.draft(k) {
-			task = v.Local[k]
+		task := v.Local[k]
+		if task == nil {
+			task = v.Remote[k].Task
 		}
 		rank, err := strconv.Atoi(module.Text(task["importance"]))
-		if err != nil || rank < 0 || rank > 110 {
+		if err != nil || rank < 1 {
 			item.Warnings = append(item.Warnings, "unknown importance on "+k)
 			known = false
 		}
-		if rank == 100 && (v.Local[k]["tracker"] != nil || v.Local[k]["planner_status"] != nil) {
-			item.Warnings = append(item.Warnings, "ambiguous legacy importance 100 on "+k)
-			known = false
-		} else if k == item.Key && rank >= 100 && rank <= 110 {
-			item.boost = rank
-		}
 		ranks = append(ranks, rank)
-		for _, project := range module.Strings(task["projects"]) {
+		memberships := task["projects"]
+		if memberships == nil {
+			memberships = v.Remote[k].Task["projects"]
+		}
+		for _, project := range module.Strings(memberships) {
 			projects[project] = true
 		}
 		k = parent(task)
@@ -239,5 +271,8 @@ func (v View) rank(item *row) {
 }
 
 func compare(a, b row) int {
-	return cmp.Or(cmp.Compare(b.boost, a.boost), slices.Compare(b.Path, a.Path), cmp.Compare(a.Key, b.Key))
+	if (a.Path == nil) != (b.Path == nil) {
+		return cmp.Compare(len(b.Path), len(a.Path))
+	}
+	return cmp.Or(slices.Compare(a.Path, b.Path), cmp.Compare(cmp.Or(a.ID, a.Key), cmp.Or(b.ID, b.Key)))
 }
