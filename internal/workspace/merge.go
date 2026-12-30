@@ -66,7 +66,8 @@ func (w *Workspace) merge(d *Document, e *Entry, r Record, lost bool) {
 			continue
 		}
 		b, l, v := e.Base[f], local[f], r.Task[f]
-		if _, present := d.Task[f]; !present && f == "parent" && !lost {
+		_, unresolved := previous[f]
+		if _, present := d.Task[f]; !present && f == "parent" && !lost && !unresolved {
 			set(d.Task, f, v)
 			l = v
 		}
@@ -74,7 +75,7 @@ func (w *Workspace) merge(d *Document, e *Entry, r Record, lost bool) {
 			set(e.Base, f, v)
 			continue
 		}
-		if _, unresolved := previous[f]; lost || unresolved {
+		if lost || unresolved {
 			e.Conflicts[f] = v
 			continue
 		}
@@ -311,6 +312,9 @@ func (w *Workspace) Resolve(c Caller, k, f, side string) error {
 	case "remote":
 		set(d.Task, f, expected)
 	case "local":
+		if f == "parent" && d.Task[f] == nil {
+			d.Task[f] = nil
+		}
 		if w.Fields[f] == "pull" {
 			return fmt.Errorf("read-only field")
 		}
