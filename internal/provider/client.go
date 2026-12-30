@@ -51,7 +51,10 @@ func Open(data []byte) (*Client, error) {
 	if err = c.invoke(context.Background(), "describe", module.Request{}, &c.Desc); err != nil {
 		return nil, err
 	}
-	if c.Desc.Protocol != module.ProtocolVersion || c.Desc.Name != cfg.Module || len(c.Desc.Fields) == 0 {
+	if c.Desc.Protocol != module.ProtocolVersion {
+		return nil, fmt.Errorf("module %s uses protocol %d, oneplan requires %d. Update the module or check ONEPLAN_MODULES_DIR", c.path, c.Desc.Protocol, module.ProtocolVersion)
+	}
+	if c.Desc.Name != cfg.Module || len(c.Desc.Fields) == 0 {
 		return nil, errors.New("incompatible module description")
 	}
 	if o := c.Desc.Order; o != nil && (o.Min > o.Max || c.Desc.Fields["importance"] == "") {

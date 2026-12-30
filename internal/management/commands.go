@@ -62,7 +62,7 @@ func Commands() []*cobra.Command {
 	})
 	var want string
 	self := &cobra.Command{
-		Use: "self-update", Short: "Replace oneplan with a verified release from GitHub", Args: cobra.NoArgs,
+		Use: "self-update", Short: "Update oneplan and managed bundled modules together", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			exe, err := os.Executable()
 			if err != nil {
@@ -72,13 +72,21 @@ func Commands() []*cobra.Command {
 			if err != nil {
 				return err
 			}
-			next, err := install.SelfUpdate(cmd.Context(), client(), install.CoreRepo, want, exe, runtime.GOOS, runtime.GOARCH)
+			m.Dir, err = provider.Dir()
 			if err != nil {
 				return err
 			}
-			if next == "" {
+			m.Client = client()
+			next, err := m.SelfUpdate(cmd.Context(), install.CoreRepo, want, exe)
+			if err != nil {
+				return err
+			}
+			switch next {
+			case "":
 				fmt.Fprintln(cmd.OutOrStdout(), "already running oneplan", version.Version)
-			} else {
+			case version.Version:
+				fmt.Fprintln(cmd.OutOrStdout(), "updated bundled modules for oneplan", next)
+			default:
 				fmt.Fprintf(cmd.OutOrStdout(), "updated oneplan %s -> %s\n", version.Version, next)
 			}
 			return nil
