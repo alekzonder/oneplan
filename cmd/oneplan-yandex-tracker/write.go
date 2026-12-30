@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -40,13 +41,8 @@ func (c *client) checkCreate(r module.Request, body module.Task) error {
 			return fmt.Errorf("queue requires field %s", f.ID)
 		}
 	}
-	for _, p := range module.Strings(r.Task["projects"]) {
-		if !strings.HasPrefix(p, "project:") {
-			return fmt.Errorf("invalid project reference %s", p)
-		}
-		if _, err := c.record(p, issue{}, ref{}, nil); err != nil {
-			return fmt.Errorf("project %s: %w", p, err)
-		}
+	if _, ok := r.Task["projects"]; ok {
+		return fmt.Errorf("edit projects after publication")
 	}
 	return c.checkRefs("", module.Strings(r.Task["depends_on"]))
 }
@@ -74,7 +70,7 @@ func (c *client) fields(r module.Request) (module.Task, error) {
 			return nil, fmt.Errorf("cannot write %s", k)
 		}
 		switch k {
-		case "depends_on":
+		case "depends_on", "projects":
 			continue
 		case "title":
 			if s, ok := v.(string); !ok || strings.TrimSpace(s) == "" {
@@ -136,6 +132,14 @@ func (c *client) write(r module.Request, push bool) (res module.Response, err er
 		}
 		path, method = fmt.Sprintf("/issues/%s?version=%d", key, v), "PATCH"
 	}
+	if roles, ok := r.Changes["projects"]; ok {
+		if r.Create || !strings.HasSuffix(c.base, "/v3") {
+			return res, fmt.Errorf("project changes require a published issue and Tracker API v3")
+		}
+		if err := c.projectChange(r, key, roles, body); err != nil {
+			return res, err
+		}
+	}
 	if deps, ok := r.Changes["depends_on"]; ok {
 		if r.Create || len(body) > 0 {
 			return res, fmt.Errorf("write dependencies separately")
@@ -151,6 +155,15 @@ func (c *client) write(r module.Request, push bool) (res module.Response, err er
 	}
 	if !issueKey.MatchString(saved.Key) || !r.Create && saved.Key != key {
 		return res, fmt.Errorf("unconfirmed issue key")
+	}
+	if _, changed := body["project"]; changed {
+		current, err := c.record(key, issue{}, ref{}, nil)
+		if err != nil {
+			return res, fmt.Errorf("verify projects: %w", err)
+		}
+		if !sameProjects(current.Task["projects"], r.Changes["projects"]) {
+			return res, fmt.Errorf("unconfirmed project membership")
+		}
 	}
 	res.Key = saved.Key
 	return res, nil
@@ -214,5 +227,41 @@ func (c *client) changeLinks(k string, r module.Request, deps any, push bool) er
 			return fmt.Errorf("unconfirmed removal %s", dep)
 		}
 	}
+	return nil
+}
+
+func sameProjects(a, b any) bool {
+	p, s, err := module.ParseProjects(a)
+	q, t, other := module.ParseProjects(b)
+	return err == nil && other == nil && p == q && slices.Equal(s, t)
+}
+
+func (c *client) projectChange(r module.Request, key string, roles any, body module.Task) error {
+	primary, secondary, err := module.ParseProjects(roles)
+	if err != nil || primary == 0 || len(secondary) >= 40 {
+		return fmt.Errorf("projects require a primary and at most 39 secondary projects")
+	}
+	current, err := c.record(key, issue{}, ref{}, nil)
+	if err != nil {
+		return err
+	}
+	actual := current.Task["projects"]
+	if sameProjects(actual, roles) {
+		return nil
+	}
+	if actual == nil {
+		return fmt.Errorf("project membership unavailable")
+	}
+	if current.Version != r.Version || !sameProjects(actual, r.Before["projects"]) {
+		return fmt.Errorf("project membership or version changed")
+	}
+	patch := module.Task{"secondary": secondary}
+	if previous, _ := module.Projects(actual); primary != previous {
+		if len(current.Children) > 0 {
+			return fmt.Errorf("changing primary project may also change child issues")
+		}
+		patch["primary"] = primary
+	}
+	body["project"] = patch
 	return nil
 }

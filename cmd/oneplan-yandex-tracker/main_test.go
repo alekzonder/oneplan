@@ -108,7 +108,7 @@ func TestWrite(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "409") {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"status", "priority", "projects", "assignee", "planning_status", "custom"} {
+	for _, field := range []string{"status", "priority", "assignee", "planning_status", "custom"} {
 		if description.Fields[field] == "bidirectional" {
 			t.Error(field)
 		}
@@ -252,6 +252,200 @@ func TestInvalidEndpoint(t *testing.T) {
 		params["api_url"] = "https://example.org/v3"
 		if _, err := newClient(params); err == nil {
 			t.Fatal(params)
+		}
+	}
+}
+
+func TestBranchExpansion(t *testing.T) {
+	counts := map[string]int{}
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		counts[p]++
+		switch p {
+		case "/myself":
+			fmt.Fprint(w, "{}")
+		case "/statuses":
+			fmt.Fprint(w, "[]")
+		case "/issues/_search":
+			w.Header().Set("X-Total-Pages", "1")
+			fmt.Fprint(w, `[{"key":"X-1","summary":"root","version":1,"parent":{"key":"X-8"}}]`)
+		case "/issues/X-2", "/issues/X-4", "/issues/X-7", "/issues/X-8":
+			fmt.Fprintf(w, `{"key":%q,"summary":"test","version":1}`, strings.TrimPrefix(p, "/issues/"))
+		case "/issues/X-3":
+			fmt.Fprint(w, `{"key":"X-3","summary":"test","version":1,"project":{"primary":{"id":"abc","shortId":10},"secondary":[{"id":"42"},{"id":"42"}]}}`)
+		case "/projects/10", "/projects/42":
+			fmt.Fprintf(w, `{"id":"long","shortId":%s,"name":"project"}`, strings.TrimPrefix(p, "/projects/"))
+		case "/issues/X-1/links", "/issues/X-2/links", "/issues/X-3/links", "/issues/X-8/links":
+			fmt.Fprintf(w, `[{"type":{"id":"subtask"},"direction":"outward","object":{"key":"X-%d"}},{"type":{"id":"dependent"},"id":2,"direction":"inward","object":{"key":"X-7"}}]`, int(p[10]-'0')+1)
+		case "/issues/X-4/links", "/issues/X-7/links":
+			fmt.Fprint(w, `[]`)
+		default:
+			t.Error(p)
+			w.WriteHeader(500)
+		}
+	})
+	res, err := c.read(true, []string{"X-3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"X-2", "X-3", "X-4"} {
+		if rec := res.Records[key]; rec.Selected || !rec.Descendant {
+			t.Fatal(key, rec)
+		}
+	}
+	if !res.Records["X-1"].Selected || res.Records["X-8"].Descendant || res.Records["X-7"].Descendant || len(res.Records) != 8 {
+		t.Fatal(res)
+	}
+	for path, n := range counts {
+		if n != 1 && path != "/issues/_search" {
+			t.Error(path, n)
+		}
+	}
+}
+
+func TestProjectWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name, initial, want, patch string
+		children, blocked          bool
+	}{
+		{"first", "null", `{"primary":{"id":"10"},"secondary":[]}`, `{"project":{"primary":10,"secondary":[]}}`, false, false},
+		{"secondary", `{"primary":{"id":"10"},"secondary":[{"id":"20"}]}`, `{"primary":{"id":"10"},"secondary":[{"id":"42"},{"id":"20"}]}`, `{"project":{"secondary":[20,42]}}`, true, false},
+		{"remove", `{"primary":{"id":"10"},"secondary":[{"id":"20"},{"id":"42"}]}`, `{"primary":{"id":"10"},"secondary":[{"id":"42"}]}`, `{"project":{"secondary":[42]}}`, false, false},
+		{"promote", `{"primary":{"id":"42"},"secondary":[{"id":"10"}]}`, `{"primary":{"id":"10"},"secondary":[{"id":"42"}]}`, `{"project":{"primary":10,"secondary":[42]}}`, false, false},
+		{"cascade", "null", `{"primary":{"id":"10"}}`, "", true, true},
+		{"unknown", "", `{"primary":{"id":"10"}}`, "", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := tc.initial
+			writes := 0
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET /v3/issues/X-1":
+					project := ""
+					if current != "" {
+						project = `,"project":` + current
+					}
+					fmt.Fprintf(w, `{"key":"X-1","version":%d,"summary":"test"%s}`, 1+writes, project)
+				case "GET /v3/issues/X-1/links":
+					if tc.children {
+						fmt.Fprint(w, `[{"type":{"id":"subtask"},"direction":"outward","object":{"key":"X-2"}}]`)
+					} else {
+						fmt.Fprint(w, "[]")
+					}
+				case "PATCH /v3/issues/X-1":
+					writes++
+					var body any
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						t.Error(err)
+					}
+					encoded, _ := json.Marshal(body)
+					if string(encoded) != tc.patch || r.URL.Query().Get("version") != "1" {
+						t.Error(string(encoded), r.URL)
+					}
+					current = tc.want
+					fmt.Fprint(w, `{"key":"X-1"}`)
+				default:
+					t.Error(r.Method, r.URL)
+					w.WriteHeader(500)
+				}
+			})
+			c.base += "/v3"
+			before := module.ProjectRoles(0, nil)
+			if tc.initial != "" {
+				before, _ = readProjects([]byte(tc.initial))
+			}
+			want, _ := readProjects([]byte(tc.want))
+			req := module.Request{Task: module.Task{"key": "X-1"}, Version: "1", Changes: module.Task{"projects": want}, Before: module.Task{"projects": before}}
+			if _, err := c.write(req, false); (err != nil) != tc.blocked || writes != 0 {
+				t.Fatal(err, writes)
+			}
+			if _, err := c.write(req, true); (err != nil) != tc.blocked {
+				t.Fatal(err)
+			}
+			if tc.blocked {
+				if writes != 0 {
+					t.Error(writes)
+				}
+				return
+			}
+			if _, err := c.write(req, true); err != nil || writes != 1 {
+				t.Fatal(err, writes)
+			}
+		})
+	}
+}
+
+func TestProjectConflict(t *testing.T) {
+	writes := 0
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v3/issues/X-1":
+			fmt.Fprint(w, `{"key":"X-1","summary":"test","version":1,"project":{"primary":{"id":"10"},"secondary":[{"id":"20"}]}}`)
+		case "GET /v3/issues/X-1/links":
+			fmt.Fprint(w, "[]")
+		case "PATCH /v3/issues/X-1":
+			writes++
+			fmt.Fprint(w, `{"key":"X-1"}`)
+		default:
+			t.Error(r.Method, r.URL)
+			w.WriteHeader(500)
+		}
+	})
+	req := module.Request{Task: module.Task{"key": "X-1"}, Version: "1", Changes: module.Task{"projects": module.ProjectRoles(10, []int{42})}, Before: module.Task{"projects": module.ProjectRoles(10, nil)}}
+	if _, err := c.write(req, true); err == nil {
+		t.Fatal("accepted unversioned endpoint")
+	}
+	c.base += "/v3"
+	if _, err := c.write(req, true); err == nil || writes != 0 {
+		t.Fatal("lost concurrent membership", err, writes)
+	}
+	req.Before["projects"] = module.ProjectRoles(10, []int{20})
+	req.Version = "2"
+	if _, err := c.write(req, true); err == nil || writes != 0 {
+		t.Fatal("accepted stale version", err, writes)
+	}
+	req.Version = "1"
+	if _, err := c.write(req, true); err == nil || writes != 1 {
+		t.Fatal("accepted unconfirmed result", err, writes)
+	}
+}
+
+func TestUnavailableRelations(t *testing.T) {
+	for code, reason := range map[int]string{403: "forbidden", 404: "not found"} {
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/myself":
+				fmt.Fprint(w, `{"trackerUid":12}`)
+			case "/statuses":
+				fmt.Fprint(w, "[]")
+			case "/issues/_search":
+				w.Header().Set("X-Total-Pages", "1")
+				fmt.Fprint(w, `[{"key":"X-1","summary":"test","version":1,"parent":{"key":"X-2"}}]`)
+			case "/issues/X-1/links":
+				fmt.Fprint(w, `[{"id":"12","type":{"id":"dependent"},"direction":"inward","object":{"key":"X-3"}},{"type":{"id":"subtask"},"direction":"outward","object":{"key":"X-4"}}]`)
+			case "/issues/X-2", "/issues/X-3", "/issues/X-4":
+				w.WriteHeader(code)
+			default:
+				t.Error(r.URL)
+				w.WriteHeader(500)
+			}
+		})
+		res, err := c.read(true, nil)
+		if err != nil || res.Partial || len(res.Records) != 1 || len(res.Missing) != 3 {
+			t.Fatal(res, err)
+		}
+		for _, key := range []string{"X-2", "X-3", "X-4"} {
+			if res.Missing[key] != reason {
+				t.Error(key, res.Missing)
+			}
+		}
+	}
+}
+
+func TestMalformedProjects(t *testing.T) {
+	for _, raw := range []string{`{"id":"12"}`, `{"primary":{}}`, `{"secondary":[{"id":"12"}]}`, `{"primary":{"id":"12"},"secondary":[{}]}`} {
+		if _, err := readProjects([]byte(raw)); err == nil {
+			t.Error(raw)
 		}
 	}
 }

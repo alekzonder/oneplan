@@ -8,7 +8,7 @@ import (
 	"os"
 )
 
-const ProtocolVersion = 2
+const ProtocolVersion = 3
 
 type Task map[string]any
 
@@ -33,6 +33,7 @@ type Request struct {
 	Keys    []string          `json:"keys,omitempty"`
 	Task    Task              `json:"task,omitempty"`
 	Changes Task              `json:"changes,omitempty"`
+	Before  Task              `json:"before,omitempty"`
 	Version string            `json:"version,omitempty"`
 	Create  bool              `json:"create,omitempty"`
 	Links   map[string]string `json:"links,omitempty"`
@@ -43,6 +44,7 @@ type Record struct {
 	Version     string            `json:"version"`
 	Links       map[string]string `json:"links,omitempty"`
 	Selected    bool              `json:"selected"`
+	Descendant  bool              `json:"descendant,omitempty"`
 	State       string            `json:"state"`
 	Mine        bool              `json:"mine"`
 	Children    []string          `json:"children,omitempty"`

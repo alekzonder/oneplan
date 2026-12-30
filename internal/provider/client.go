@@ -135,28 +135,49 @@ func (c *Client) Call(op string, r module.Request) (module.Response, error) {
 		return out, errors.New("incomplete response")
 	}
 	if op == "pull" || op == "get" {
-		if out.Records == nil && len(out.Missing) == 0 && len(r.Keys) > 0 {
-			return out, errors.New("empty module response")
-		}
-		for k, rec := range out.Records {
-			if rec.Task["type"] != "project" {
-				_, body := rec.Task["description"].(string)
-				if rec.Version == "" || module.Text(rec.Task["title"]) == "" || !body {
-					return out, errors.New("incomplete module record")
-				}
-				if deps, ok := rec.Task["depends_on"]; ok {
-					if _, valid := deps.([]any); !valid {
-						return out, errors.New("invalid links")
-					}
-				}
-			}
-			if rec.Task["key"] != k || k == "" {
-				return out, errors.New("invalid record key")
-			}
-		}
+		return out, validateRecords(out, r.Keys)
 	}
 	return out, nil
 }
+
+func validateRecords(out module.Response, keys []string) error {
+	if out.Records == nil && len(out.Missing) == 0 {
+		return errors.New("empty module response")
+	}
+	for _, k := range keys {
+		if _, ok := out.Records[k]; !ok && out.Missing[k] == "" {
+			return fmt.Errorf("incomplete module response for %s", k)
+		}
+	}
+	for k, reason := range out.Missing {
+		if _, ok := out.Records[k]; ok || k == "" || reason == "" {
+			return errors.New("invalid missing record")
+		}
+	}
+	for k, rec := range out.Records {
+		if roles, ok := rec.Task["projects"]; ok {
+			if _, _, err := module.ParseProjects(roles); err != nil {
+				return err
+			}
+		}
+		if rec.Task["type"] != "project" {
+			_, body := rec.Task["description"].(string)
+			if rec.Version == "" || module.Text(rec.Task["title"]) == "" || !body {
+				return errors.New("incomplete module record")
+			}
+			if deps, ok := rec.Task["depends_on"]; ok {
+				if _, valid := deps.([]any); !valid {
+					return errors.New("invalid links")
+				}
+			}
+		}
+		if rec.Task["key"] != k || k == "" {
+			return errors.New("invalid record key")
+		}
+	}
+	return nil
+}
+
 func Dir() (string, error) {
 	if d := os.Getenv("ONEPLAN_MODULES_DIR"); d != "" {
 		return filepath.Abs(d)

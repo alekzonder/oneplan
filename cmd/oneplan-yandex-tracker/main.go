@@ -34,7 +34,7 @@ var description = module.Description{
  }}`),
 	Fields: map[string]string{
 		"title": "bidirectional", "description": "bidirectional", "type": "bidirectional", "importance": "bidirectional", "parent": "bidirectional", "depends_on": "bidirectional",
-		"priority": "pull", "assignee": "pull", "status": "pull", "projects": "pull", "planning_status": "local",
+		"priority": "pull", "assignee": "pull", "status": "pull", "projects": "bidirectional", "planning_status": "local",
 	},
 }
 
