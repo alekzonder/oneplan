@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/alekzonder/oneplan/pkg/module"
 )
 
 // Only permute occupied slots. Drafts and records outside the selection keep their local positions.
@@ -71,7 +69,7 @@ func (w *Workspace) changedGroups(next map[string]Record) map[string]bool {
 		}
 		r := next[k]
 		old := remoteGroup(Record{Task: e.Base})
-		if !r.Selected || remoteGroup(r) != old || r.State == "closed" || r.State == "cancelled" {
+		if !r.Selected && !r.Descendant || remoteGroup(r) != old || r.State == "closed" || r.State == "cancelled" {
 			changed[old] = true
 		}
 	}
@@ -108,8 +106,8 @@ func (w *Workspace) inspectOrder(group []string) orderState {
 		if w.pulling {
 			state.clone = state.clone || e.cloned
 			e.cloned = false
-			state.changed = state.changed || e.Visible != r.Selected || !equal(e.Base["importance"], r.Task["importance"])
-			e.Visible = r.Selected
+			state.changed = state.changed || e.Visible != (r.Selected || r.Descendant) || !equal(e.Base["importance"], r.Task["importance"])
+			e.Visible = r.Selected || r.Descendant
 			if strings.HasPrefix(w.Docs[k].Path, "completed/") {
 				set(e.Base, "importance", r.Task["importance"])
 				continue
@@ -224,56 +222,102 @@ func remoteGroup(r Record) string {
 func members(records map[string]Record, group string) map[string]any {
 	out := map[string]any{}
 	for k, r := range records {
-		if r.Selected && remoteGroup(r) == group && r.State != "closed" && r.State != "cancelled" {
+		if (r.Selected || r.Descendant) && remoteGroup(r) == group && r.State != "closed" && r.State != "cancelled" {
 			out[k] = r.Task["importance"]
 		}
 	}
 	return out
 }
 
-func (w *Workspace) verifyGroup(fresh module.Response, g string, group []string, jobs map[string]Task) error {
-	if fresh.Partial || !equal(members(fresh.Records, g), members(w.Records, g)) {
-		return fmt.Errorf("selection or importance changed; pull first")
+func (w *Workspace) expandOrders(b *Batch) {
+	groups := map[string]bool{}
+	selected := map[string]bool{}
+	for k := range b.Selected {
+		if e := w.Entries[k]; e != nil && e.Visible {
+			selected[w.group(k)] = true
+		}
 	}
+	for k, e := range w.Entries {
+		if e.Target == nil || w.Docs[k] == nil {
+			continue
+		}
+		g := w.group(k)
+		if selected[g] {
+			groups[g] = true
+		}
+	}
+	for _, g := range keys(groups) {
+		if err := w.expandGroup(b, g); err != nil {
+			b.problem(g, err)
+		}
+	}
+}
+
+func (w *Workspace) expandGroup(b *Batch, g string) error {
 	if w.Order == nil || !w.Order.Independent || w.Fields["importance"] != "bidirectional" {
 		return fmt.Errorf("module cannot safely reorder selected tasks")
 	}
-	slots := map[string]bool{}
-	for _, k := range group {
-		slots[text(fresh.Records[k].Task["importance"])] = true
+	if w.Missing[g] != "" {
+		return fmt.Errorf("unavailable parent %s; cannot reorder", g)
 	}
-	for _, k := range group {
-		r := fresh.Records[k]
-		n, ok := jobs[k]["importance"].(int)
-		if !ok || !slots[strconv.Itoa(n)] || n < w.Order.Min || n > w.Order.Max || !r.Selected || remoteGroup(r) != g || w.Docs[k] == nil || w.group(k) != g || w.closed(k) || r.Version != w.Records[k].Version || !equal(r.Task, w.Records[k].Task) {
-			return fmt.Errorf("unsafe importance change for %s; pull first", k)
+	for _, child := range w.Records[g].Children {
+		if w.Records[child].Task == nil {
+			return fmt.Errorf("unavailable sibling %s; cannot reorder", child)
 		}
-		delete(slots, strconv.Itoa(n))
+	}
+	local := keys(members(w.Records, g))
+	for _, k := range local {
+		e := w.Entries[k]
+		if e == nil || w.Docs[k] == nil || w.group(k) != g || !e.Visible || !equal(e.Base["importance"], w.Records[k].Task["importance"]) {
+			return fmt.Errorf("incomplete reorder at %s; pull first", k)
+		}
+		if _, conflict := e.Conflicts["importance"]; conflict || e.OrderIssue != "" {
+			return fmt.Errorf("resolve importance for %s first", k)
+		}
+	}
+	slices.SortFunc(local, w.byPosition)
+	remote, issue := w.ordered(local)
+	if issue != "" {
+		return fmt.Errorf("%s", issue)
+	}
+	if !isolateMove(local, remote, b.Selected) {
+		return fmt.Errorf("ambiguous reorder; use oneplan push %s", strings.Join(remote, " "))
+	}
+	for i, k := range local {
+		if remote[i] == k {
+			continue
+		}
+		if !b.Selected[k] {
+			b.Added[k] = true
+		}
+		if b.Jobs[k] == nil {
+			b.Jobs[k] = Task{}
+		}
+		n, _ := strconv.Atoi(text(w.Entries[remote[i]].Base["importance"]))
+		b.Jobs[k]["importance"] = n
 	}
 	return nil
 }
-func (w *Workspace) verifyOrders(c Caller, jobs map[string]Task) {
-	groups := map[string][]string{}
-	for k, e := range w.Entries {
-		if e.Target != nil {
-			g := remoteGroup(w.Records[k])
-			groups[g] = append(groups[g], k)
-		}
+
+// Preserve unselected siblings' relative order. At each selected sibling the
+// preceding unselected keys must form a prefix of their confirmed order.
+func isolateMove(local, remote []string, selected map[string]bool) bool {
+	others := slices.DeleteFunc(slices.Clone(remote), func(k string) bool { return selected[k] })
+	position := map[string]int{}
+	for i, k := range others {
+		position[k] = i + 1
 	}
-	if len(groups) == 0 {
-		return
-	}
-	fresh, err := c.Call("pull", module.Request{Keys: keys(w.Entries)})
-	for g, group := range groups {
-		problem := err
-		if problem == nil {
-			problem = w.verifyGroup(fresh, g, group, jobs)
-		}
-		if problem != nil {
-			w.problem(g, problem)
-			for _, k := range group {
-				delete(jobs[k], "importance")
+	count, farthest := 0, 0
+	for i, k := range local {
+		if selected[k] {
+			if farthest != count {
+				return false
 			}
+			continue
 		}
+		farthest = max(farthest, position[k])
+		local[i] = others[count]
+		count++
 	}
+	return true
 }
