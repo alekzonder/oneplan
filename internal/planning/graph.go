@@ -20,7 +20,7 @@ func (v View) graph(tasks map[string]module.Task, parents map[string]children, k
 		item := v.assess(k, parents)
 		// Reaching a task still being visited propagates a zero stage through the cycle.
 		items[k] = item
-		if tasks[k] == nil {
+		if tasks[k] == nil || v.Missing[k] != "" {
 			return 0
 		}
 		scope[k] = module.Task{"depends_on": item.Depends, "parent": item.Parent}
@@ -38,7 +38,9 @@ func (v View) graph(tasks map[string]module.Task, parents map[string]children, k
 		return stage
 	}
 	for _, r := range v.tree(tasks, key, false, options{depth: -1}) {
-		include(r.Key)
+		if v.exclusion(r.Key) == "" {
+			include(r.Key)
+		}
 	}
 	result := report{Snapshot: v.Time, Cycles: Cycles(scope), Tasks: []row{}}
 	for item := range maps.Values(items) {

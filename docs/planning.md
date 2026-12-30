@@ -39,6 +39,60 @@ unresolved blockers enter the queue. For published tasks Oneplan also
 requires a verified issue in the selection, free of conflicts and
 unassigned or assigned to you.
 
+## Choose a project queue
+
+By default, `ready`, `blocked`, `graph` and `explain` use local documents,
+including drafts. To plan from confirmed project membership, put these
+defaults at the top level of `oneplan.yaml`, alongside `module` and `params`.
+
+```yaml
+planning:
+  published_only: true
+  project: 42
+```
+
+Each explicit mode replaces both defaults for one command.
+
+| Mode | What it uses |
+| --- | --- |
+| `--all` | Local plan with drafts, across all projects |
+| `--published` | Published tasks in the saved selection, across all projects |
+| `--project 42` or `--project project:42` | Published tasks with 42 as their own primary or secondary project |
+
+A project implies `--published`. You can combine those two flags. Use
+`--all` alone. These options leave `list --all` and `tree --tracker` unchanged.
+
+Run `oneplan pull` first to save a snapshot. Published planning works
+offline. It uses local IDs and planning assessments, then reads status,
+assignment, links, membership and importance from the last complete
+snapshot. A local move or dependency edit takes effect in this view once
+confirmed. Each candidate needs a document and a matching issue selected
+by a query or reached as a descendant. If a task leaves that selection,
+its document remains available. Use `explain` to see why it dropped out.
+
+In this example, Test refunds belongs to project 10 and also to project
+42. Its position stays the same when you filter by the second project.
+
+```console
+$ oneplan ready --project 42 --limit 5
+Snapshot: 2026-12-30T12:00:00Z
+bhr2 (SHOP-123)  Test refunds  ·  Payments
+$ oneplan explain SHOP-123 --project 57
+Snapshot: 2026-12-30T12:00:00Z
+bhr2 (SHOP-123)  Test refunds
+  In: Payments
+  Position: 1 / 1
+Not ready
+  - outside project 57
+```
+
+A parent’s membership alone never qualifies a task. Children and
+inherited blockers still count outside the project. `graph` keeps
+dependencies outside the filter as context. `blocked` lists exclusions
+within the filter. If a parent, blocker or child is unavailable, use
+`check` or `explain` to see the key, relationship and reason. A saved
+document alone cannot prove a missing blocker finished.
+
 ## Track work locally
 
 Use `oneplan start n5uy` to set `status` to `in_progress`. When finished,
@@ -71,7 +125,7 @@ before writing if it would need to change a published child.
 Use `oneplan dep add <task> <blocker>` to make the first task wait for
 the second. A child inherits its ancestors’ dependencies. An open parent
 alone does not block the child. If a parent depends on a story, the
-story itself must finish before the dependency clears. Local additions
+story itself must finish before the dependency clears. In local mode, additions
 take effect immediately. Removing a published dependency locally leaves
 it in force until the snapshot confirms removal.
 
@@ -84,9 +138,17 @@ The graph retains archived dependencies so you can trace the sequence.
 
 Oneplan compares local positions from root to leaf, smallest first.
 A position of `1 / 3` precedes `2 / 1`. Equal paths use the permanent ID.
-Positions above 99 follow the same rule. A single project can supply
-the first rank. Multiple project memberships or missing importance
-produce a warning and an undefined path. Known paths come first.
+Positions above 99 follow the same rule. The root task’s primary project, when present,
+supplies the first position for the whole branch. Secondary memberships
+never add positions.
+
+Published planning converts external importance to sibling positions
+before applying the project filter. For Tracker, 90, 20 and 0 become
+1, 2 and 3. Ties use the local ID or the external key for context without
+a document. Missing importance produces a warning and sorts after known
+values. Local planning uses document positions and converts external
+values only for steps without a document. Reading the queue never writes
+a new order.
 
 ## Inspect the plan
 
@@ -155,6 +217,16 @@ oneplan explain TASK-7 --json
 ```
 
 Read `id` from `create --json` or from each task in `list --json`.
-A draft’s JSON `key` is its short ID until publication.
+In 0.4.0, a draft’s JSON `key` is `null`. Earlier versions repeated its
+short ID there. Context without a document has `id: null`. Graph links
+use the key when available and the local ID otherwise. `projects` lists
+direct roles. `ancestor_projects` lists distinct project numbers from
+parents, even when a number also appears in the task’s own roles.
+
+```console
+$ oneplan ready --project 42 --json
+{"snapshot":"2026-12-30T12:00:00Z","tasks":[{"title":"Test refunds","state":"open","planning_status":"ready","ready":true,"path":[1,1],"projects":{"primary":10,"secondary":[42]},"ancestor_projects":[],"id":"bhr2","key":"SHOP-123"}]}
+```
+
 [Publish](/sync) a chosen draft explicitly with `oneplan publish <id>`.
 `oneplan sync` leaves unpublished drafts local.

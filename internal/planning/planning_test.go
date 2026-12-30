@@ -51,7 +51,11 @@ func expectReady(t *testing.T, v View, keys ...string) {
 	t.Helper()
 	var got []string
 	for _, task := range run(t, v, "ready").Tasks {
-		got = append(got, task.Key)
+		if task.Key != "" {
+			got = append(got, task.Key)
+		} else {
+			got = append(got, task.ID)
+		}
 	}
 	if !slices.Equal(keys, got) {
 		t.Fatalf("ready = %v, want %v", got, keys)
@@ -119,8 +123,8 @@ func TestTreeAndDependencyViews(t *testing.T) {
 	v.add("A", "", 99)
 	v.add("B", "A", 98, "C")
 	v.add("C", "", 97)
-	v.Local["t123"] = module.Task{"parent": "B"}
-	if got := run(t, v, "tree").Tasks; len(got) != 4 || got[3].Key != "t123" || got[3].Depth != 2 {
+	v.Local["t123"] = module.Task{"parent": "B", "id": "t123"}
+	if got := run(t, v, "tree").Tasks; len(got) != 4 || got[3].ID != "t123" || got[3].Key != "" || got[3].Depth != 2 {
 		t.Fatal(got)
 	}
 	if got := run(t, v, "tree", "--tracker").Tasks; len(got) != 3 {
@@ -135,19 +139,19 @@ func TestProjectPathsAndAssignment(t *testing.T) {
 	v := snapshot()
 	v.Remote["project:7"] = module.Record{Task: module.Task{"importance": 99.0}}
 	v.add("first", "", 2)
-	v.Remote["first"].Task["projects"] = []any{"project:7"}
+	v.Local["first"]["projects"] = module.ProjectRoles(7, nil)
 	v.add("second", "", 98)
-	v.add("ambiguous", "", 99)
-	v.Remote["ambiguous"].Task["projects"] = []any{"project:8", "project:7"}
+	v.add("multiple", "", 99)
+	v.Local["multiple"]["projects"] = module.ProjectRoles(7, []int{8})
 	v.add("assigned", "", 99)
 	v.Remote["assigned"].Task["assignee"] = "me"
 	v.add("conflict", "", 99)
 	v.Conflicts = map[string]string{"conflict": "title"}
-	expectReady(t, v, "second", "first", "ambiguous")
+	expectReady(t, v, "first", "multiple", "second")
 	r := v.Remote["assigned"]
 	r.Mine = true
 	v.Remote["assigned"] = r
-	expectReady(t, v, "second", "assigned", "first", "ambiguous")
+	expectReady(t, v, "first", "multiple", "second", "assigned")
 }
 
 func TestDraftAndTrackerTree(t *testing.T) {
@@ -261,7 +265,7 @@ func TestProjectTreeAndOrdinaryRank100(t *testing.T) {
 	v.add("OLD", "", 100)
 	v.add("NEW", "", 99)
 	for _, task := range []module.Task{v.Local["OLD"], v.Remote["OLD"].Task} {
-		task["projects"] = []string{"project:7"}
+		task["projects"] = module.ProjectRoles(7, nil)
 	}
 	rows := run(t, v, "tree", "project:7").Tasks
 	if len(rows) != 2 || rows[1].Depth != 1 || rows[1].Parent != "" {
