@@ -10,7 +10,7 @@ import (
 )
 
 func (w *Workspace) remote(op string, args []string) error {
-	data, err := w.root.ReadFile("config.yaml")
+	data, err := w.root.ReadFile("oneplan.yaml")
 	if err != nil {
 		return err
 	}
@@ -19,6 +19,12 @@ func (w *Workspace) remote(op string, args []string) error {
 		return err
 	}
 	w.Fields = c.Desc.Fields
+	w.Order = c.Desc.Order
+	if op == "push" || op == "publish" {
+		if err = w.Organize(false); err != nil {
+			return err
+		}
+	}
 	switch op {
 	case "pull":
 		return w.Pull(c)
@@ -34,7 +40,7 @@ func (w *Workspace) remote(op string, args []string) error {
 	case "publish":
 		return w.Publish(c, w.ID(args[0]))
 	case "recover":
-		return w.bind(c, strings.TrimPrefix(args[0], ".oneplan/"), args[1], nil)
+		return w.bind(c, args[0], args[1], nil)
 	}
 	return fmt.Errorf("unknown operation %s", op)
 }
@@ -65,6 +71,9 @@ func (w *Workspace) report(diff bool) []Task {
 			if e.Warning != "" && !diff {
 				item["warning"] = e.Warning
 			}
+			if e.OrderIssue != "" {
+				item["order_issue"] = e.OrderIssue
+			}
 			if len(item) == 2 {
 				continue
 			}
@@ -74,7 +83,7 @@ func (w *Workspace) report(diff bool) []Task {
 				item["remote"] = w.Records[k].Task
 			}
 		}
-		item["id"] = d.Task["oneplan_id"]
+		item["id"] = d.Task["id"]
 		out = append(out, item)
 	}
 	for _, k := range keys(w.Pending) {
@@ -91,26 +100,30 @@ func (w *Workspace) execute(cmd *cobra.Command, args []string) error {
 	op := cmd.Name()
 	switch op {
 	case "recover":
-		if d := w.ids[args[0]]; d != nil {
-			args[0] = d.Path
+		if d := w.Docs[args[0]]; d != nil {
+			args[0] = text(d.Task["id"])
 		}
 		negative, _ := cmd.Flags().GetBool("not-created")
 		if negative && len(args) == 1 {
-			return w.NotCreated(strings.TrimPrefix(args[0], ".oneplan/"))
+			return w.NotCreated(args[0])
 		}
 		if negative || len(args) != 2 {
 			return fmt.Errorf("provide either a confirmed key or --not-created")
 		}
 		return w.remote(op, args)
 	case "status", "diff":
-		return nil
-	case "archive":
-		return w.Archive(args[0])
+		return w.Organize(true)
+	case "organize":
+		dry, _ := cmd.Flags().GetBool("dry-run")
+		return w.Organize(dry)
+	case "start", "done", "cancel", "reopen", "expand":
+		recursive, _ := cmd.Flags().GetBool("recursive")
+		return w.transition(op, args[0], recursive)
 	case "add", "remove":
 		return w.Dep(op, args[0], args[1])
 	case "edit", "create", "update":
 		fields := Task{}
-		for _, flag := range []string{"title", "parent", "type", "queue", "planning-status"} {
+		for _, flag := range []string{"title", "parent", "type", "queue", "planning-status", "slug"} {
 			if cmd.Flags().Changed(flag) {
 				v, _ := cmd.Flags().GetString(flag)
 				fields[strings.ReplaceAll(flag, "-", "_")] = v
@@ -134,13 +147,17 @@ func (w *Workspace) execute(cmd *cobra.Command, args []string) error {
 }
 func run(cmd *cobra.Command, args []string, asJSON bool) error {
 	if cmd.Name() == "init" {
-		if err := Init(); err != nil {
+		existing, err := initWorkspace()
+		if err != nil {
 			return err
 		}
 		if asJSON {
-			return json.NewEncoder(cmd.OutOrStdout()).Encode(Task{"workspace": ".oneplan"})
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(Task{"workspace": ".", "config": "oneplan.yaml", "existing_settings": existing})
 		}
-		fmt.Fprintln(cmd.OutOrStdout(), "Workspace ready. Configure .oneplan/config.yaml.")
+		fmt.Fprintln(cmd.OutOrStdout(), "Workspace ready. Configure oneplan.yaml.")
+		if existing {
+			fmt.Fprintln(cmd.OutOrStdout(), "Existing VS Code settings preserved. Set explorer.sortOrder to mixed to sort folders and files together.")
+		}
 		return nil
 	}
 	w, err := Open()
@@ -191,13 +208,22 @@ func run(cmd *cobra.Command, args []string, asJSON bool) error {
 	return nil
 }
 func Commands(asJSON *bool) []*cobra.Command {
-	commands := planning.Commands(func() (planning.View, error) {
+	commands := planning.Commands(func(name string) (planning.View, error) {
 		w, err := Open()
 		if err != nil {
 			return planning.View{}, err
 		}
 		defer w.Close()
-		return w.View(), nil
+		v := w.View()
+		if name == "check" {
+			if err := w.Organize(true); err != nil {
+				return v, err
+			}
+			for k, msg := range w.issues {
+				v.Warnings[k] = strings.TrimSpace(v.Warnings[k] + " " + msg)
+			}
+		}
+		return v, nil
 	}, asJSON)
 	command := func(use, short string) *cobra.Command {
 		return &cobra.Command{Use: use, Short: short, Args: cobra.ExactArgs(strings.Count(use, " ")), RunE: func(cmd *cobra.Command, args []string) error { return run(cmd, args, *asJSON) }}
@@ -212,26 +238,34 @@ func Commands(asJSON *bool) []*cobra.Command {
 		if c.Name() == "update" {
 			c.Flags().String("title", "", "task title")
 		}
-		for _, f := range []string{"type", "queue", "parent", "planning-status"} {
+		for _, f := range []string{"type", "queue", "parent", "planning-status", "slug"} {
 			c.Flags().String(f, "", f)
 		}
-		c.Flags().Int("importance", 0, "rank from 0 to 110")
+		c.Flags().Int("importance", 0, "sibling position starting at 1")
 		commands = append(commands, c)
 	}
-	move := command("move <task>", "Reorder ordinary siblings by importance")
+	move := command("move <task>", "Reorder active siblings by position")
 	move.Flags().Bool("first", false, "first sibling")
 	move.Flags().Bool("last", false, "last sibling")
 	move.Flags().String("before", "", "before sibling")
 	move.Flags().String("after", "", "after sibling")
 	move.MarkFlagsMutuallyExclusive("first", "last", "before", "after")
-	recoverCmd := command("recover <path> [key]", "Reconcile a pending creation after checking the remote queue")
+	recoverCmd := command("recover <id> [key]", "Reconcile a pending creation after checking the remote queue")
 	recoverCmd.Args = cobra.RangeArgs(1, 2)
 	recoverCmd.Flags().Bool("not-created", false, "confirm creation definitely failed and allow another publication")
-	return append(commands, move, recoverCmd,
+	organize := command("organize", "Apply YAML hierarchy, file names and positions")
+	organize.Flags().Bool("dry-run", false, "Preview changes without writing files")
+	for _, name := range []string{"done", "cancel"} {
+		c := command(name+" <task>", "Set local task status to "+name)
+		c.Flags().Bool("recursive", false, "Include active descendants")
+		commands = append(commands, c)
+	}
+	return append(commands, move, recoverCmd, organize,
+		command("start <task>", "Start work on a local task"), command("reopen <task>", "Return a local task to the active tree"),
 		command("init", "Initialize a local workspace"), command("status", "Show workspace changes and pending creations"), command("diff", "Show local changes against base and snapshot"),
 		command("edit <task>", "Open the Markdown file in EDITOR"), command("pull", "Refresh and merge remote tasks"),
 		command("push", "Send changes to published tasks"), command("sync", "Pull and push independent changes"),
 		command("publish <task>", "Create a remote task from one draft"),
 		command("resolve <task> <field> <local|remote>", "Resolve a field conflict"),
-		command("archive <project>", "Move a local project to the archive"))
+		command("expand <task>", "Give a task its own folder for notes"))
 }
