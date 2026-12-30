@@ -39,6 +39,21 @@ unresolved blockers enter the queue. For published tasks Oneplan also
 requires a verified issue in the selection, free of conflicts and
 unassigned or assigned to you.
 
+A paused issue stays in the active tree and cannot enter the ready queue.
+Use `oneplan explain` to see the original status. A paused or cancelled
+blocker still prevents work from starting.
+
+```console
+$ oneplan explain QA-5
+Snapshot: 2026-12-30T19:03:06Z
+5cfh (QA-5)  Item 5
+  In: Item 1
+  Position: 1 / 1 / 2
+Not ready
+  - outside project 42
+  - Status is paused (onHold)
+```
+
 ## Choose a project queue
 
 By default, `ready`, `blocked`, `graph` and `explain` use local documents,

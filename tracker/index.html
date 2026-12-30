@@ -50,13 +50,26 @@ Every available descendant becomes a regular document. Parents, projects
 and blocker chains outside these branches stay in the snapshot as context.
 Following a parent or blocker does not open its other branches.
 Project references use <code>project:&lt;shortId&gt;</code>. No rank is inferred for a project without <code>importance</code>.</p>
-<p>The module matches the assignee against the current account and maps
+<p>The assignee ID must match your login exactly or equal your numeric
+Tracker UID in decimal form. A matching nonempty Cloud UID also works.
+Display names do not count.</p>
+<p>The module keeps the issue’s original status key and maps
 <a href="https://yandex.ru/support/tracker/ru/api/admin/get-statuses">status types</a>
-<code>new</code>, <code>inProgress</code> and <code>done</code> to open, in progress and closed.
+<code>new</code>, <code>inProgress</code>, <code>paused</code> and <code>done</code> to open, in progress, paused and
+closed. Paused issues stay active and block dependent work.
 For a closed issue, resolutions such as <code>cancelled</code>, <code>duplicate</code>,
 <code>invalid</code> and <code>wontfix</code> count as cancellation. A cancelled blocker
 keeps dependent work out of <a href="/oneplan/planning">ready</a>. Unrecognized types
 remain unknown. Make status changes in Tracker and pull again.</p>
+<p>A recognized <code>statusType.key</code> on the issue takes precedence, followed by
+<code>statusType.id</code>. If the type is absent, Oneplan looks up the status key
+in a local cache for this API root, organization ID and organization kind.
+It reads pages of <code>/statuses</code> only until all needed keys are found.
+Known mappings have no expiry. A key missing from the complete directory
+is checked again after 24 hours. An issue can supply a type at any time.</p>
+<p>Use <code>oneplan pull --refresh-cache</code> to rebuild the whole directory, for
+example after a workflow change. An interrupted read leaves the previous
+cache and complete snapshot in place.</p>
 <h2 id="order-issues"><a class="blume-heading-anchor" href="#order-issues">Order issues</a></h2>
 <p>The module treats larger external <code>importance</code> values as earlier in the
 queue, in the range 0 through 110. With external values 15, 7 and 3,
@@ -100,16 +113,21 @@ and 3 while leaving 7 alone. Review the external values in
 </tbody>
 </table></div>
 <h2 id="project-membership"><a class="blume-heading-anchor" href="#project-membership">Project membership</a></h2>
-<p>Use <code>oneplan project list &lt;key&gt;</code> to compare local roles with the snapshot.
+<p>Use <code>oneplan task project list &lt;key&gt;</code> to compare local roles with the snapshot.
 The <a href="https://yandex.ru/support/tracker/ru/api/issues/patch-issue">v3 edit API</a>
 accepts numeric project <code>shortId</code> values. Set the API root to end in
 <code>/v3</code> for membership writes. Add a project after publishing the issue.
 Tracker supports one primary and up to 39 secondary projects.</p>
 <p>The module reads the issue again before writing. It checks the version,
-primary and full secondary set, sends the requested secondary set and
-only includes the primary if it changed. It reads back both roles to
+primary and full secondary set, then sends only the roles that changed. It reads back both roles to
 confirm the result. An omitted project field blocks edits. Explicit
-<code>null</code> indicates no membership.</p>
+<code>project: null</code> indicates no membership. A null primary with secondary
+IDs keeps those memberships without promoting any of them. A nonempty
+secondary list with the primary field omitted makes the read incomplete.</p>
+<p>Oneplan can send secondary changes while a primary remains set.
+You can propose and preview changes that leave no primary, including
+clearing all projects. The module refuses those writes because the
+Tracker API behavior is unverified. The edits stay pending locally.</p>
 <p><a href="https://yandex.ru/support/tracker/ru/manager/create-project.html">Tracker project moves</a>
 can include children. The API does not guarantee that a primary change
 leaves children alone, so Oneplan blocks that change on any parent,

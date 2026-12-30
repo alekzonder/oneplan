@@ -226,6 +226,21 @@ unresolved blockers enter the queue. For published tasks Oneplan also
 requires a verified issue in the selection, free of conflicts and
 unassigned or assigned to you.
 
+A paused issue stays in the active tree and cannot enter the ready queue.
+Use `oneplan explain` to see the original status. A paused or cancelled
+blocker still prevents work from starting.
+
+```console
+$ oneplan explain QA-5
+Snapshot: 2026-12-30T19:03:06Z
+5cfh (QA-5)  Item 5
+  In: Item 1
+  Position: 1 / 1 / 2
+Not ready
+  - outside project 42
+  - Status is paused (onHold)
+```
+
 ## Choose a project queue
 
 By default, `ready`, `blocked`, `graph` and `explain` use local documents,
@@ -441,7 +456,8 @@ $ go run ./cmd/oneplan-yandex-tracker describe | jq '{name, protocol, capabiliti
     "pull",
     "get",
     "validate",
-    "push"
+    "push",
+    "cache"
   ],
   "order": {
     "min": 0,
@@ -493,6 +509,20 @@ Each request includes expanded `params`. Treat the full `task` as context.
 Reject unsupported changes. Use `version` as an opaque string and `links`
 to identify existing relationships. Return an error if a precondition fails.
 
+For a definitive refusal before any write, a module can return an error
+with `rejected: true` on validate or push. Never use this for timeouts,
+partial changes or stale versions.
+
+## Cache module data
+
+Protocol 3 modules may advertise the optional `cache` capability. The core
+passes the previous JSON value in `cache` and sets `refresh_cache` on an
+explicit `oneplan pull --refresh-cache`. Rebuild the directory on refresh.
+A complete pull or get may return a replacement `cache`. Omit it to preserve
+the previous value. The workspace stores it atomically under
+`.oneplan/cache/modules/<name>.json`. Keep it disposable, validate its
+scope and contents, and never include secrets, parameters or personal data.
+
 ## Report project roles
 
 Protocol 3 replaces flat project lists. Use `module.ProjectRoles` to build
@@ -514,7 +544,7 @@ For a regular task, include a nonempty `version` and `task.title`, a string
 Set `selected` for direct query matches. Visit all children recursively and
 set `descendant` for those reached below a match unless they match directly.
 Leave both flags false on context records. Supply `children` for tree checks
-and set `mine` for tasks assigned to the current user. Use `open`, `in_progress`, `closed`, `cancelled` or
+and set `mine` for tasks assigned to the current user. Use `open`, `in_progress`, `paused`, `closed`, `cancelled` or
 `unknown` for `state`. Only `closed` confirms successful completion.
 Keep the raw provider status in `task.status`. Supply the UTC completion
 time in `completed_at` as RFC 3339 when available. Supply an empty object for a complete empty selection.
@@ -590,22 +620,39 @@ For a reorder the preview identifies extra siblings and sends only their
 necessary importance updates. Independent moves stay pending. An ambiguous
 partial reorder requires selecting the affected tasks together.
 
+Send a parent change separately before reordering its new siblings.
+Equal external scores are allowed until you move tasks. Use `oneplan check`
+to see affected siblings. If a selected move needs duplicate, missing or
+invalid scores, Oneplan keeps the local order and stops the entire send
+before writing anything, even with `--yes`. Fix the scores in Tracker,
+pull and inspect the new diff. You can still push an independent selection.
+The JSON field `order_diagnostics` includes the group, affected keys, local
+positions, external values and whether an order change is pending.
+
 ## Edit project membership
 
+Starting with 0.5 use `task project` in place of the old `project` group.
+Each command accepts a task ID or key. Use `--tree` to include descendants.
+
 ```sh
-oneplan project list SHOP-42
-oneplan project add SHOP-42 20 --tree
-oneplan project primary SHOP-42 20
-oneplan project remove SHOP-42 20 --new-primary 10
+oneplan task project list SHOP-42
+oneplan task project set SHOP-42 10
+oneplan task project add SHOP-42 20 --secondary --tree
 oneplan diff --tree SHOP-42
 ```
 
-These edits change local documents. Use `push` or confirm a sync to share
-them. The first membership becomes primary. Further additions become
-secondary. Promoting a project keeps the previous primary as secondary.
-Removing the primary requires an explicit replacement. Repeating an
-addition preserves the set. Drafts are skipped. The published queue uses
-confirmed roles until the server accepts the edit.
+Set replaces the primary. The previous primary leaves the set. Other
+secondary projects stay in place, except that a promoted project appears
+only once. Use `remove SHOP-42 20 --secondary` under the same command group
+to remove a secondary. Use `oneplan task project remove SHOP-42 10` to clear
+a matching primary without promoting a secondary. A module may refuse to
+publish the proposed roles. Repeating an edit is harmless. Drafts are skipped.
+
+Review the local changes and use `push` or confirm a sync to share them.
+The published queue uses confirmed roles until the server accepts the edit.
+Definitively rejected project edits stay pending and independent jobs can
+continue. Review the error report and pull before retrying an uncertain
+write or a partially applied group.
 
 The local YAML below describes direct membership in two projects.
 
@@ -772,13 +819,29 @@ and blocker chains outside these branches stay in the snapshot as context.
 Following a parent or blocker does not open its other branches.
 Project references use `project:<shortId>`. No rank is inferred for a project without `importance`.
 
-The module matches the assignee against the current account and maps
+The assignee ID must match your login exactly or equal your numeric
+Tracker UID in decimal form. A matching nonempty Cloud UID also works.
+Display names do not count.
+
+The module keeps the issue’s original status key and maps
 [status types](https://yandex.ru/support/tracker/ru/api/admin/get-statuses)
-`new`, `inProgress` and `done` to open, in progress and closed.
+`new`, `inProgress`, `paused` and `done` to open, in progress, paused and
+closed. Paused issues stay active and block dependent work.
 For a closed issue, resolutions such as `cancelled`, `duplicate`,
 `invalid` and `wontfix` count as cancellation. A cancelled blocker
 keeps dependent work out of [ready](/planning). Unrecognized types
 remain unknown. Make status changes in Tracker and pull again.
+
+A recognized `statusType.key` on the issue takes precedence, followed by
+`statusType.id`. If the type is absent, Oneplan looks up the status key
+in a local cache for this API root, organization ID and organization kind.
+It reads pages of `/statuses` only until all needed keys are found.
+Known mappings have no expiry. A key missing from the complete directory
+is checked again after 24 hours. An issue can supply a type at any time.
+
+Use `oneplan pull --refresh-cache` to rebuild the whole directory, for
+example after a workflow change. An interrupted read leaves the previous
+cache and complete snapshot in place.
 
 ## Order issues
 
@@ -802,17 +865,23 @@ and 3 while leaving 7 alone. Review the external values in
 
 ## Project membership
 
-Use `oneplan project list <key>` to compare local roles with the snapshot.
+Use `oneplan task project list <key>` to compare local roles with the snapshot.
 The [v3 edit API](https://yandex.ru/support/tracker/ru/api/issues/patch-issue)
 accepts numeric project `shortId` values. Set the API root to end in
 `/v3` for membership writes. Add a project after publishing the issue.
 Tracker supports one primary and up to 39 secondary projects.
 
 The module reads the issue again before writing. It checks the version,
-primary and full secondary set, sends the requested secondary set and
-only includes the primary if it changed. It reads back both roles to
+primary and full secondary set, then sends only the roles that changed. It reads back both roles to
 confirm the result. An omitted project field blocks edits. Explicit
-`null` indicates no membership.
+`project: null` indicates no membership. A null primary with secondary
+IDs keeps those memberships without promoting any of them. A nonempty
+secondary list with the primary field omitted makes the read incomplete.
+
+Oneplan can send secondary changes while a primary remains set.
+You can propose and preview changes that leave no primary, including
+clearing all projects. The module refuses those writes because the
+Tracker API behavior is unverified. The edits stay pending locally.
 
 [Tracker project moves](https://yandex.ru/support/tracker/ru/manager/create-project.html)
 can include children. The API does not guarantee that a primary change

@@ -62,22 +62,39 @@ For a reorder the preview identifies extra siblings and sends only their
 necessary importance updates. Independent moves stay pending. An ambiguous
 partial reorder requires selecting the affected tasks together.
 
+Send a parent change separately before reordering its new siblings.
+Equal external scores are allowed until you move tasks. Use `oneplan check`
+to see affected siblings. If a selected move needs duplicate, missing or
+invalid scores, Oneplan keeps the local order and stops the entire send
+before writing anything, even with `--yes`. Fix the scores in Tracker,
+pull and inspect the new diff. You can still push an independent selection.
+The JSON field `order_diagnostics` includes the group, affected keys, local
+positions, external values and whether an order change is pending.
+
 ## Edit project membership
 
+Starting with 0.5 use `task project` in place of the old `project` group.
+Each command accepts a task ID or key. Use `--tree` to include descendants.
+
 ```sh
-oneplan project list SHOP-42
-oneplan project add SHOP-42 20 --tree
-oneplan project primary SHOP-42 20
-oneplan project remove SHOP-42 20 --new-primary 10
+oneplan task project list SHOP-42
+oneplan task project set SHOP-42 10
+oneplan task project add SHOP-42 20 --secondary --tree
 oneplan diff --tree SHOP-42
 ```
 
-These edits change local documents. Use `push` or confirm a sync to share
-them. The first membership becomes primary. Further additions become
-secondary. Promoting a project keeps the previous primary as secondary.
-Removing the primary requires an explicit replacement. Repeating an
-addition preserves the set. Drafts are skipped. The published queue uses
-confirmed roles until the server accepts the edit.
+Set replaces the primary. The previous primary leaves the set. Other
+secondary projects stay in place, except that a promoted project appears
+only once. Use `remove SHOP-42 20 --secondary` under the same command group
+to remove a secondary. Use `oneplan task project remove SHOP-42 10` to clear
+a matching primary without promoting a secondary. A module may refuse to
+publish the proposed roles. Repeating an edit is harmless. Drafts are skipped.
+
+Review the local changes and use `push` or confirm a sync to share them.
+The published queue uses confirmed roles until the server accepts the edit.
+Definitively rejected project edits stay pending and independent jobs can
+continue. Review the error report and pull before retrying an uncertain
+write or a partially applied group.
 
 The local YAML below describes direct membership in two projects.
 
