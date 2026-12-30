@@ -59,6 +59,12 @@ func (w *Workspace) report(diff bool) []Task {
 			if msg := w.Missing[k]; msg != "" {
 				item["missing"] = msg
 			}
+			if rec, ok := w.Records[k]; ok && !rec.Selected && !diff {
+				item["selection"] = "outside queries"
+			}
+			if e.Warning != "" && !diff {
+				item["warning"] = e.Warning
+			}
 			if len(item) == 2 {
 				continue
 			}
@@ -83,6 +89,15 @@ func (w *Workspace) report(diff bool) []Task {
 func (w *Workspace) execute(cmd *cobra.Command, args []string) error {
 	op := cmd.Name()
 	switch op {
+	case "recover":
+		negative, _ := cmd.Flags().GetBool("not-created")
+		if negative && len(args) == 1 {
+			return w.NotCreated(strings.TrimPrefix(args[0], ".oneplan/"))
+		}
+		if negative || len(args) != 2 {
+			return fmt.Errorf("provide either a confirmed key or --not-created")
+		}
+		return w.remote(op, args)
 	case "status", "diff":
 		return nil
 	case "archive":
@@ -199,11 +214,14 @@ func Commands(asJSON *bool) []*cobra.Command {
 	move.Flags().String("before", "", "before sibling")
 	move.Flags().String("after", "", "after sibling")
 	move.MarkFlagsMutuallyExclusive("first", "last", "before", "after")
-	return append(commands, move,
+	recoverCmd := command("recover <path> [key]", "Reconcile a pending creation after checking the remote queue")
+	recoverCmd.Args = cobra.RangeArgs(1, 2)
+	recoverCmd.Flags().Bool("not-created", false, "confirm creation definitely failed and allow another publication")
+	return append(commands, move, recoverCmd,
 		command("init", "Initialize a local workspace"), command("status", "Show workspace changes and pending creations"), command("diff", "Show local changes against base and snapshot"),
 		command("edit <task>", "Open the Markdown file in EDITOR"), command("pull", "Refresh and merge remote tasks"),
 		command("push", "Send changes to published tasks"), command("sync", "Pull and push independent changes"),
-		command("publish <path>", "Create a remote task from one draft"), command("recover <path> <key>", "Bind a pending creation after verifying the remote task"),
+		command("publish <path>", "Create a remote task from one draft"),
 		command("resolve <task> <field> <local|remote>", "Resolve a field conflict"),
 		command("archive <project>", "Move a local project to the archive"))
 }
