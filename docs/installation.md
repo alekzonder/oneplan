@@ -59,7 +59,26 @@ Omit the name to install every module for your platform in the repository's
 latest stable release. Use `name@version` to select a version. Updates
 use the origins in `installed.json` and target the latest stable release,
 including for previously pinned installs. Reinstall a specific version
-to roll back. The CLI updates separately and accepts `--version <version>`.
+to roll back.
+
+`oneplan self-update` selects one release for the CLI and the modules
+recorded in `installed.json` from `alekzonder/oneplan`. Pass
+`--version <version>` to select a specific release. The target CLI
+checks its modules before replacement. The command also repairs missing,
+outdated or changed managed binaries when the CLI is already current.
+It leaves manually copied modules and modules from other repositories alone.
+Use `oneplan module update` for those installed from other repositories.
+
+Older CLI versions through 0.3.0 only update the CLI. To repair a protocol
+mismatch on 0.3.0, install the matching module explicitly.
+
+```sh
+oneplan module install alekzonder/oneplan yandex-tracker@0.3.0
+```
+
+Check the [Tracker settings](/tracker) before the next pull. Newer modules
+require `params.api_url` in existing workspaces as well.
+
 Set `GITHUB_TOKEN` if module or CLI updates hit the API rate limit.
 
 Modules live in `modules/` beside the resolved executable. To change

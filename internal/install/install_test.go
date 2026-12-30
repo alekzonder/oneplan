@@ -248,7 +248,7 @@ func TestSelfUpdate(t *testing.T) {
 	if err := os.WriteFile(exe, []byte("old binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	newVer, err := SelfUpdate(context.Background(), c, "o/r", "", exe, "linux", "amd64")
+	newVer, err := manager(t, c).SelfUpdate(context.Background(), "o/r", "", exe)
 	if err != nil || newVer != "1.1.0" {
 		t.Fatalf("newVer=%q err=%v", newVer, err)
 	}
@@ -262,14 +262,14 @@ func TestSelfUpdate(t *testing.T) {
 	if got := files(t, filepath.Dir(exe)); got != "oneplan" {
 		t.Errorf("no temp file may be left: %s", got)
 	}
-	if v, err := SelfUpdate(context.Background(), c, "o/r", "1.0.0", exe, "linux", "amd64"); err != nil || v != "1.0.0" {
+	if v, err := manager(t, c).SelfUpdate(context.Background(), "o/r", "1.0.0", exe); err != nil || v != "1.0.0" {
 		t.Errorf("pinned version: %q %v", v, err)
 	}
 
 	old := version.Version
 	version.Version = "1.1.0"
 	defer func() { version.Version = old }()
-	if v, err := SelfUpdate(context.Background(), c, "o/r", "", exe, "linux", "amd64"); err != nil || v != "" {
+	if v, err := manager(t, c).SelfUpdate(context.Background(), "o/r", "", exe); err != nil || v != "" {
 		t.Errorf("already at the latest version must be a no-op: %q %v", v, err)
 	}
 }
@@ -281,7 +281,7 @@ func TestSelfUpdateChecksumMismatch(t *testing.T) {
 	if err := os.WriteFile(exe, []byte("old binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SelfUpdate(context.Background(), f, "o/r", "", exe, "linux", "amd64"); err == nil {
+	if _, err := manager(t, f).SelfUpdate(context.Background(), "o/r", "", exe); err == nil {
 		t.Fatal("want a checksum error")
 	}
 	if data, _ := os.ReadFile(exe); string(data) != "old binary" {
@@ -299,7 +299,7 @@ func TestSelfUpdateBrokenBinary(t *testing.T) {
 	if err := os.WriteFile(exe, []byte("old binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SelfUpdate(context.Background(), f, "o/r", "", exe, "linux", "amd64"); err == nil {
+	if _, err := manager(t, f).SelfUpdate(context.Background(), "o/r", "", exe); err == nil {
 		t.Fatal("a binary that cannot run must not be installed")
 	}
 	if data, _ := os.ReadFile(exe); string(data) != "old binary" {
@@ -321,5 +321,79 @@ func TestUpdateChecksumMismatchIsAnError(t *testing.T) {
 	inst, _ := m.Installed()
 	if inst["file"].Version != "1.1.0" {
 		t.Errorf("the installed module must stay: %+v", inst)
+	}
+}
+
+func TestBundledSelfUpdate(t *testing.T) {
+	const candidate = `#!/bin/sh
+set -eu
+if [ "$1" = "--version" ]; then echo oneplan version 2.0.0; exit 0; fi
+[ "$*" = "module install o/r --modules-dir $5 file@2.0.0" ]
+printf new > "$5/oneplan-file"
+printf '{"file":{"repo":"o/r","version":"2.0.0","sha256":"11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437"}}' > "$5/installed.json"
+`
+	f := standard()
+	f.addRelease("o/r", "v2.0.0", false, map[string]string{"oneplan_linux_amd64": candidate}, true)
+	m := manager(t, f)
+	if _, err := m.Install(t.Context(), "o/r", []string{"file@1.0.0"}); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := m.Installed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst["external"] = Installed{Repo: "another/repo", Version: "0.1.0"}
+	if err = m.saveInstalled(inst); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(t.TempDir(), "oneplan")
+	if v, err := m.SelfUpdate(t.Context(), "o/r", "2.0.0", exe); err != nil || v != "2.0.0" {
+		t.Fatal(v, err)
+	}
+	inst, err = m.Installed()
+	if err != nil || inst["file"].Version != "2.0.0" || inst["external"].Version != "0.1.0" {
+		t.Fatal(inst, err)
+	}
+	old := version.Version
+	version.Version = "2.0.0"
+	defer func() { version.Version = old }()
+	path := filepath.Join(m.Dir, "oneplan-file")
+	if err = os.WriteFile(path, []byte("outdated"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := m.SelfUpdate(t.Context(), "o/r", "", exe); err != nil || v != "2.0.0" {
+		t.Fatal(v, err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "new" {
+		t.Fatal(string(data), err)
+	}
+	if v, err := m.SelfUpdate(t.Context(), "o/r", "", exe); err != nil || v != "" {
+		t.Fatal(v, err)
+	}
+}
+
+func TestBundleRollback(t *testing.T) {
+	m := manager(t, standard())
+	if _, err := m.Install(t.Context(), "o/r", []string{"file@1.0.0"}); err != nil {
+		t.Fatal(err)
+	}
+	staged := manager(t, standard())
+	if _, err := staged.Install(t.Context(), "o/r", []string{"file@1.1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := m.Installed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err = m.activate(staged.Dir, inst, []string{"file"}, "o/r", "1.1.0", filepath.Join(dir, "missing"), filepath.Join(dir, "oneplan")); err == nil {
+		t.Fatal("replacement should fail")
+	}
+	inst, err = m.Installed()
+	if err != nil || inst["file"].Version != "1.0.0" {
+		t.Fatal(inst, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(m.Dir, "oneplan-file")); err != nil || !strings.Contains(string(data), "1.0.0") {
+		t.Fatal(string(data), err)
 	}
 }

@@ -2,25 +2,25 @@ package install
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/alekzonder/oneplan/internal/github"
 	"github.com/alekzonder/oneplan/internal/version"
 )
 
-// CoreRepo is where oneplan itself is released.
 const CoreRepo = "alekzonder/oneplan"
 
-// SelfUpdate replaces the oneplan binary at exe with the given release of
-// repo (the newest stable one when wantVersion is empty). It returns the new
-// version, or "" when exe is already at that version. The current binary is
-// only replaced, atomically, after the download passed its checksum and the
-// new binary proved it can run.
-func SelfUpdate(ctx context.Context, c github.Client, repo, wantVersion, exe, goos, goarch string) (string, error) {
-	releases, err := c.Releases(ctx, repo)
+// SelfUpdate keeps managed modules from the CLI repository on the selected release.
+// An empty version means that neither the CLI nor its modules needed replacement.
+func (m *Manager) SelfUpdate(ctx context.Context, repo, wantVersion, exe string) (string, error) {
+	releases, err := m.Client.Releases(ctx, repo)
 	if err != nil {
 		return "", err
 	}
@@ -28,25 +28,118 @@ func SelfUpdate(ctx context.Context, c github.Client, repo, wantVersion, exe, go
 	if err != nil {
 		return "", err
 	}
-	newVersion := trimV(r.Tag)
-	if newVersion == version.Version {
-		return "", nil
-	}
-	name := fmt.Sprintf("oneplan_%s_%s", goos, goarch)
-	asset, ok := findAsset(r, name)
-	if !ok {
-		return "", fmt.Errorf("release %s of %s has no build for %s/%s (no asset %s)", r.Tag, repo, goos, goarch, name)
-	}
-	tmp, _, err := fetch(ctx, c, r, asset, filepath.Dir(exe))
+	target := trimV(r.Tag)
+	inst, err := m.Installed()
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(tmp) // a no-op after the rename
-	if out, err := exec.CommandContext(ctx, tmp, "--version").CombinedOutput(); err != nil {
-		return "", fmt.Errorf("downloaded oneplan %s does not run: %w: %s", r.Tag, err, out)
+	var names []string
+	for name, origin := range inst {
+		if origin.Repo != repo {
+			continue
+		}
+		if origin.Version == target {
+			data, err := os.ReadFile(filepath.Join(m.Dir, "oneplan-"+name))
+			if err == nil && fmt.Sprintf("%x", sha256.Sum256(data)) == origin.SHA256 {
+				continue
+			}
+		}
+		names = append(names, name)
 	}
-	if err := os.Rename(tmp, exe); err != nil {
+	slices.Sort(names)
+	candidate := exe
+	if target != version.Version {
+		candidate, err = m.stageCLI(ctx, r, exe)
+		if err != nil {
+			return "", err
+		}
+		defer os.Remove(candidate)
+	} else if len(names) == 0 {
+		return "", nil
+	}
+
+	if len(names) > 0 {
+		// The new CLI must validate its own protocol, which may differ from ours.
+		dir, err := os.MkdirTemp(m.Dir, ".update-*")
+		if err != nil {
+			return "", err
+		}
+		defer os.RemoveAll(dir)
+		args := []string{"module", "install", repo, "--modules-dir", dir}
+		for _, name := range names {
+			args = append(args, name+"@"+target)
+		}
+		if out, err := exec.CommandContext(ctx, candidate, args...).CombinedOutput(); err != nil {
+			return "", fmt.Errorf("cannot stage bundled modules: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		if err = m.activate(dir, inst, names, repo, target, candidate, exe); err != nil {
+			return "", err
+		}
+	} else if err = os.Rename(candidate, exe); err != nil {
 		return "", fmt.Errorf("cannot replace %s: %w", exe, err)
 	}
-	return newVersion, nil
+	return target, nil
+}
+
+func (m *Manager) stageCLI(ctx context.Context, r *github.Release, exe string) (string, error) {
+	name := "oneplan" + m.suffix()
+	asset, ok := findAsset(r, name)
+	if !ok {
+		return "", fmt.Errorf("release %s has no asset %s", r.Tag, name)
+	}
+	tmp, _, err := fetch(ctx, m.Client, r, asset, filepath.Dir(exe))
+	if err != nil {
+		return "", err
+	}
+	if out, err := exec.CommandContext(ctx, tmp, "--version").CombinedOutput(); err != nil {
+		os.Remove(tmp)
+		return "", fmt.Errorf("downloaded oneplan %s does not run: %w: %s", r.Tag, err, out)
+	}
+	return tmp, nil
+}
+
+// Keep the old files until every rename, including the CLI, succeeds.
+func (m *Manager) activate(dir string, inst map[string]Installed, names []string, repo, target, candidate, exe string) (err error) {
+	staged := Manager{Dir: dir}
+	updates, err := staged.Installed()
+	if err != nil {
+		return err
+	}
+	var files []string
+	for _, name := range names {
+		next := updates[name]
+		if next.Repo != repo || next.Version != target {
+			return fmt.Errorf("missing or mismatched staged module %s", name)
+		}
+		inst[name] = next
+		files = append(files, "oneplan-"+name)
+	}
+	if err = staged.saveInstalled(inst); err != nil {
+		return err
+	}
+	for _, file := range append(files, ManifestFile) {
+		dest := filepath.Join(m.Dir, file)
+		backup := filepath.Join(dir, "old-"+file)
+		linkErr := os.Link(dest, backup)
+		if linkErr != nil && !os.IsNotExist(linkErr) {
+			return linkErr
+		}
+		if err = os.Rename(filepath.Join(dir, file), dest); err != nil {
+			return err
+		}
+		defer func() {
+			if err == nil {
+				return
+			}
+			if linkErr == nil {
+				err = errors.Join(err, os.Rename(backup, dest))
+			} else {
+				err = errors.Join(err, os.Remove(dest))
+			}
+		}()
+	}
+	if candidate != exe {
+		return os.Rename(candidate, exe)
+	}
+	return nil
 }
