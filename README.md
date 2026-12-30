@@ -1,8 +1,8 @@
 # oneplan
 
-Which tasks can you start today? `oneplan ready` reads your last
-[Yandex Tracker](https://tracker.yandex.com/) snapshot and lists the tasks
-you've marked ready in Markdown, in priority order. If a task you expected
+Which tasks can you start today? `oneplan ready` ranks local Markdown
+tasks alongside issues from your last [Yandex Tracker](https://tracker.yandex.com/)
+snapshot. If a task you expected
 is missing, `oneplan explain` tells you what's holding it up. Both commands
 work offline.
 
@@ -58,7 +58,9 @@ oneplan create "Count failed payments" --importance 97
 oneplan show tasks/count-failed-payments.md
 ```
 
-You can work on that draft without an account. To connect Tracker, set
+Each task gets a short ID. Run `oneplan list` to find it, then use
+`oneplan update <id> --planning-status ready` to put an unblocked draft
+in the local queue. You can work on that draft without an account. To connect Tracker, set
 `TRACKER_TOKEN` and `TRACKER_ORG_ID` in your environment using your
 [Tracker credentials](https://alekzonder.github.io/oneplan/tracker).
 Edit `.oneplan/config.yaml`, replacing `SHOP` with your queue.

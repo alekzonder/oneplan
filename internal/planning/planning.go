@@ -11,6 +11,7 @@ import (
 )
 
 type View struct {
+	Aliases   map[string]string
 	Local     map[string]module.Task
 	Remote    map[string]module.Record
 	Conflicts map[string]string
@@ -19,6 +20,7 @@ type View struct {
 }
 
 type row struct {
+	ID       string      `json:"id,omitempty"`
 	Key      string      `json:"key"`
 	Title    string      `json:"title"`
 	State    string      `json:"state,omitempty"`
@@ -77,6 +79,9 @@ func (v View) snapshot() map[string]module.Task {
 	return tasks
 }
 
+func (v View) draft(k string) bool {
+	return v.Local[k] != nil && module.Text(v.Local[k]["key"]) == ""
+}
 func (v View) assess(key string, parents map[string]bool) row {
 	l := v.Local[key]
 	r, ok := v.Remote[key]
@@ -86,16 +91,18 @@ func (v View) assess(key string, parents map[string]bool) row {
 		item.Parent = parent(r.Task)
 		item.Context = !r.Selected
 	}
-	if module.Text(l["key"]) == "" {
-		item.Reasons = append(item.Reasons, "unpublished or missing document")
+	if l == nil {
+		item.Reasons = append(item.Reasons, "missing document")
 	}
 	if item.Planning != "ready" {
 		item.Reasons = append(item.Reasons, "planning_status is not ready")
 	}
-	if !ok || !r.Selected {
+	if !v.draft(key) && (!ok || !r.Selected) {
 		item.Reasons = append(item.Reasons, "outside snapshot selection")
 	}
-	if r.State != "open" {
+	if v.draft(key) {
+		item.State = "local"
+	} else if r.State != "open" {
 		item.Reasons = append(item.Reasons, "execution state is not open")
 	}
 	if len(r.Children) > 0 || parents[key] {
@@ -115,7 +122,7 @@ func (v View) assess(key string, parents map[string]bool) row {
 		}
 	}
 	v.blockers(&item)
-	if ok {
+	if ok || v.draft(key) && l["importance"] != nil {
 		v.rank(&item)
 	}
 	item.Ready = len(item.Reasons) == 0
@@ -147,7 +154,7 @@ func (v View) blockers(item *row) {
 		active[k] = true
 		r, ok := v.Remote[k]
 		l := v.Local[k]
-		if k != item.Key && (!ok || r.Task == nil) {
+		if k != item.Key && !v.draft(k) && (!ok || r.Task == nil) {
 			item.Reasons = append(item.Reasons, "unknown parent "+k)
 		}
 		if c := v.Conflicts[k]; c != "" {
@@ -168,7 +175,9 @@ func (v View) blockers(item *row) {
 				links[dep] = true
 				item.Depends = append(item.Depends, dep)
 				state := v.Remote[dep].State
-				if state == "" {
+				if v.draft(dep) {
+					state = "local"
+				} else if state == "" {
 					state = "unknown"
 				}
 				if state != "closed" || v.Conflicts[dep] != "" {
@@ -191,6 +200,9 @@ func (v View) rank(item *row) {
 	for k := item.Key; k != "" && !seen[k]; {
 		seen[k] = true
 		task := v.Remote[k].Task
+		if v.draft(k) {
+			task = v.Local[k]
+		}
 		rank, err := strconv.Atoi(module.Text(task["importance"]))
 		if err != nil || rank < 0 || rank > 110 {
 			item.Warnings = append(item.Warnings, "unknown importance on "+k)

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/alekzonder/oneplan/pkg/module"
 	"github.com/spf13/cobra"
@@ -46,14 +47,24 @@ func Commands(load func() (View, error), jsonOutput *bool) []*cobra.Command {
 			if opts.limit < 0 || (opts.depth < 0 && cmd.Flags().Changed("depth")) {
 				return fmt.Errorf("limit and depth must be nonnegative")
 			}
-			result, err := v.query(name, strings.Join(args, ""), opts)
+			key := strings.Join(args, "")
+			if resolved := v.Aliases[key]; resolved != "" {
+				key = resolved
+			}
+			result, err := v.query(name, key, opts)
 			if err != nil {
 				return err
+			}
+			for i, item := range result.Tasks {
+				result.Tasks[i].ID = module.Text(v.Local[item.Key]["oneplan_id"])
 			}
 			out := cmd.OutOrStdout()
 			if *jsonOutput {
 				err = json.NewEncoder(out).Encode(result)
 			} else {
+				if name == "list" {
+					return result.list(out, v.Local)
+				}
 				result.print(out)
 			}
 			if err == nil && name == "check" && (len(result.Cycles) > 0 || len(result.Tasks) > 0) {
@@ -241,8 +252,30 @@ func (v View) tree(tasks map[string]module.Task, key string, dependencies bool, 
 	return rows
 }
 
+func (out report) list(w io.Writer, tasks map[string]module.Task) error {
+	if len(out.Tasks) == 0 {
+		_, err := fmt.Fprintln(w, "No tasks.")
+		return err
+	}
+	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(table, "ID\tKEY\tPLANNING\tIMPORTANCE\tTITLE")
+	for _, item := range out.Tasks {
+		t := tasks[item.Key]
+		key, rank := module.Text(t["key"]), module.Text(t["importance"])
+		if key == "" {
+			key = "-"
+		}
+		if rank == "" {
+			rank = "-"
+		}
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", item.ID, key, item.Planning, rank, strings.Join(strings.Fields(item.Title), " "))
+	}
+	return table.Flush()
+}
 func (out report) print(w io.Writer) {
-	fmt.Fprintln(w, "snapshot", out.Snapshot)
+	if out.Snapshot != "" {
+		fmt.Fprintln(w, "snapshot", out.Snapshot)
+	}
 	for _, k := range slices.Sorted(maps.Keys(out.Counts)) {
 		fmt.Fprintln(w, k, out.Counts[k])
 	}

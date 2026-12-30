@@ -14,6 +14,12 @@ import (
 var slug = regexp.MustCompile(`[^\pL\pN_-]+`)
 
 func (w *Workspace) ID(s string) string {
+	if d := w.ids[s]; d != nil {
+		if key := text(d.Task["key"]); key != "" {
+			return key
+		}
+		return d.Path
+	}
 	path := strings.TrimPrefix(filepath.Clean(s), ".oneplan/")
 	if abs, err := filepath.Abs(s); err == nil {
 		if rel, err := filepath.Rel(w.root.Name(), abs); err == nil && strings.HasPrefix(rel, "tasks/") {
@@ -87,10 +93,19 @@ func (w *Workspace) Edit(op, key string, fields Task) error {
 		}
 		d.Task[f] = v
 	}
+	if op == "create" {
+		if err := w.assignID(d); err != nil {
+			return err
+		}
+		w.created = text(d.Task["oneplan_id"])
+		if _, err := w.root.Lstat(d.Path); err == nil {
+			d.Path = strings.TrimSuffix(d.Path, ".md") + "-" + text(d.Task["oneplan_id"]) + ".md"
+		}
+	}
 	if err := w.save(d); err != nil {
 		return err
 	}
-	w.Log = append(w.Log, d.Path)
+	w.Log = append(w.Log, text(d.Task["oneplan_id"])+"  "+d.Path)
 	if e := w.Entries[key]; e != nil {
 		w.remember(d, e)
 		return w.persist()

@@ -47,9 +47,11 @@ type Snapshot struct {
 	Missing map[string]string
 }
 type Workspace struct {
-	root *os.Root
-	lock *os.File
-	Docs map[string]*Document
+	root    *os.Root
+	lock    *os.File
+	Docs    map[string]*Document
+	ids     map[string]*Document
+	created string
 	State
 	Snapshot
 	Log      []string
@@ -181,7 +183,7 @@ func (w *Workspace) Close() {
 	_ = w.root.Close()
 }
 func (w *Workspace) scan() error {
-	return fs.WalkDir(w.root.FS(), "tasks", func(path string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(w.root.FS(), "tasks", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -214,6 +216,25 @@ func (w *Workspace) scan() error {
 		w.Docs[k] = &Document{path, t, raw}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	for _, d := range w.Docs {
+		if d.Task["oneplan_id"] != nil {
+			if err = w.assignID(d); err != nil {
+				return err
+			}
+		}
+	}
+	for _, k := range keys(w.Docs) {
+		d := w.Docs[k]
+		if d.Task["oneplan_id"] == nil {
+			if err = w.assignID(d); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 func validReference(path, ref string) bool {
 	if !strings.HasSuffix(ref, ".md") {

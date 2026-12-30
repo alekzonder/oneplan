@@ -80,12 +80,16 @@ func TestDailyWorkflow(t *testing.T) {
 		if err = os.WriteFile(".oneplan/config.yaml", []byte("module: fixture\nparams: {}\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		run("create", "Write tests", "--planning-status", "ready")
+		id := strings.Fields(run("create", "Write tests", "--planning-status", "ready"))[0]
 		run("sync")
 		if !strings.Contains(run("status"), "draft") {
 			t.Fatal("draft lost")
 		}
-		run("publish", "tasks/write-tests.md")
+		run("publish", id)
+		if got := run("show", id); !strings.Contains(got, "T-1") {
+			t.Fatal(got)
+		}
+		run("show", "tasks/write-tests.md")
 		run("update", "T-1", "--importance", "85")
 		run("sync")
 		if result := run("ready", "--json"); !strings.Contains(result, "T-1") {
@@ -119,4 +123,54 @@ func TestRecoverRejectedCreate(t *testing.T) {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
+}
+
+func TestShortIDs(t *testing.T) {
+	t.Chdir(t.TempDir())
+	run := func(args ...string) string {
+		t.Helper()
+		c := root()
+		var b bytes.Buffer
+		c.SetOut(&b)
+		c.SetArgs(args)
+		if err := c.Execute(); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		return strings.TrimSpace(b.String())
+	}
+	run("init")
+	if got := run("list"); got != "No tasks." {
+		t.Fatal(got)
+	}
+	api := strings.Fields(run("create", "API", "--importance", "99", "--planning-status", "ready"))[0]
+	tests := strings.Fields(run("create", "Tests", "--importance", "97"))[0]
+	if len(api) != 4 || len(tests) != 4 || api == tests {
+		t.Fatal(api, tests)
+	}
+	run("dep", "add", tests, api)
+	run("update", tests, "--planning-status", "ready")
+	if got := run("list"); !strings.Contains(got, tests) || strings.Contains(got, "snapshot") || strings.Contains(got, "waits for") {
+		t.Fatal(got)
+	}
+	if got := run("ready"); !strings.HasPrefix(got, api+" ") || strings.Contains(got, "\n") {
+		t.Fatal(got)
+	}
+	if got := run("explain", tests); !strings.Contains(got, "waits for "+api) {
+		t.Fatal(got)
+	}
+	run("dep", "remove", tests, api)
+	run("move", tests, "--before", api)
+	if got := run("ready", "--limit", "1"); !strings.HasPrefix(got, tests+" ") {
+		t.Fatal(got)
+	}
+	run("show", "tasks/api.md")
+	if err := os.Rename(".oneplan/tasks/api.md", ".oneplan/tasks/backend.md"); err != nil {
+		t.Fatal(err)
+	}
+	run("show", api)
+	var result struct{ ID string }
+	if err := json.Unmarshal([]byte(run("create", "Tests", "--json")), &result); err != nil || len(result.ID) != 4 || result.ID == tests {
+		t.Fatal(err, result)
+	}
+	run("show", result.ID)
 }

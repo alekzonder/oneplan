@@ -74,6 +74,7 @@ func (w *Workspace) report(diff bool) []Task {
 				item["remote"] = w.Records[k].Task
 			}
 		}
+		item["id"] = d.Task["oneplan_id"]
 		out = append(out, item)
 	}
 	for _, k := range keys(w.Pending) {
@@ -90,6 +91,9 @@ func (w *Workspace) execute(cmd *cobra.Command, args []string) error {
 	op := cmd.Name()
 	switch op {
 	case "recover":
+		if d := w.ids[args[0]]; d != nil {
+			args[0] = d.Path
+		}
 		negative, _ := cmd.Flags().GetBool("not-created")
 		if negative && len(args) == 1 {
 			return w.NotCreated(strings.TrimPrefix(args[0], ".oneplan/"))
@@ -154,11 +158,17 @@ func run(cmd *cobra.Command, args []string, asJSON bool) error {
 		items = w.report(cmd.Name() == "diff")
 	}
 	if asJSON {
-		if err = json.NewEncoder(out).Encode(Task{"snapshot": w.Time, "changes": items, "messages": w.Log, "problems": w.Problems}); err != nil {
+		result := Task{"snapshot": w.Time, "changes": items, "messages": w.Log, "problems": w.Problems}
+		if cmd.Name() == "create" {
+			result["id"] = w.created
+		}
+		if err = json.NewEncoder(out).Encode(result); err != nil {
 			return err
 		}
 	} else {
-		if report || w.Time != "" {
+		if cmd.Name() == "status" && w.Time == "" {
+			fmt.Fprintln(out, "Not synchronized yet.")
+		} else if report && w.Time != "" {
 			fmt.Fprintln(out, "Snapshot:", w.Time)
 		}
 		for _, item := range items {
@@ -221,7 +231,7 @@ func Commands(asJSON *bool) []*cobra.Command {
 		command("init", "Initialize a local workspace"), command("status", "Show workspace changes and pending creations"), command("diff", "Show local changes against base and snapshot"),
 		command("edit <task>", "Open the Markdown file in EDITOR"), command("pull", "Refresh and merge remote tasks"),
 		command("push", "Send changes to published tasks"), command("sync", "Pull and push independent changes"),
-		command("publish <path>", "Create a remote task from one draft"),
+		command("publish <task>", "Create a remote task from one draft"),
 		command("resolve <task> <field> <local|remote>", "Resolve a field conflict"),
 		command("archive <project>", "Move a local project to the archive"))
 }

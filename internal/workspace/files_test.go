@@ -48,3 +48,40 @@ func TestLocalReferences(t *testing.T) {
 		t.Fatal("valid relative reference rejected")
 	}
 }
+
+func TestLegacyAndCopiedID(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := Init(); err != nil {
+		t.Fatal(err)
+	}
+	const path = ".oneplan/tasks/old.md"
+	const original = "---\ntitle: Old\n---\n"
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	for range 2 {
+		w, err := Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := text(w.Docs["tasks/old.md"].Task["oneplan_id"])
+		if !shortID.MatchString(got) || id != "" && got != id {
+			t.Fatal(got, id)
+		}
+		id = got
+		w.Close()
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != original {
+		t.Fatal("read rewrote old file")
+	}
+	for _, p := range []string{path, ".oneplan/tasks/copy.md"} {
+		if err := os.WriteFile(p, []byte("---\noneplan_id: "+id+"\ntitle: Old\n---\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w, err := Open(); err == nil {
+		w.Close()
+		t.Fatal("duplicate id accepted")
+	}
+}

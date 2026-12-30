@@ -127,6 +127,9 @@ func (w *Workspace) importOne(k string, r Record) error {
 			}
 		}
 		d = &Document{Path: e.Path, Task: t}
+		if err := w.assignID(d); err != nil {
+			return err
+		}
 		w.Docs[k] = d
 	}
 	before := maps.Clone(d.Task)
@@ -182,7 +185,8 @@ func (w *Workspace) Pull(c Caller) error {
 	}
 	return w.cache()
 }
-func (w *Workspace) normalized(d *Document) Task {
+func (w *Workspace) normalized(d *Document) Task { return w.resolveRefs(d, false) }
+func (w *Workspace) resolveRefs(d *Document, short bool) Task {
 	t := maps.Clone(d.Task)
 	resolve := func(ref string) string {
 		if !strings.HasSuffix(ref, ".md") {
@@ -191,6 +195,9 @@ func (w *Workspace) normalized(d *Document) Task {
 		path := filepath.Join(filepath.Dir(d.Path), ref)
 		for k, doc := range w.Docs {
 			if doc.Path == path {
+				if short && doc.Task["key"] == nil {
+					return text(doc.Task["oneplan_id"])
+				}
 				return k
 			}
 		}
@@ -209,9 +216,15 @@ func (w *Workspace) normalized(d *Document) Task {
 	return t
 }
 func (w *Workspace) View() planning.View {
-	v := planning.View{Local: map[string]Task{}, Remote: w.Records, Time: w.Time, Warnings: map[string]string{}, Conflicts: map[string]string{}}
+	v := planning.View{Aliases: map[string]string{}, Local: map[string]Task{}, Remote: w.Records, Time: w.Time, Warnings: map[string]string{}, Conflicts: map[string]string{}}
 	for k, d := range w.Docs {
-		v.Local[k] = w.normalized(d)
+		id := text(d.Task["oneplan_id"])
+		if text(d.Task["key"]) == "" {
+			k = id
+		}
+		v.Aliases[d.Path] = k
+		v.Aliases[id] = k
+		v.Local[k] = w.resolveRefs(d, true)
 		if e := w.Entries[k]; e != nil {
 			v.Warnings[k] = e.Warning
 			if len(e.Conflicts) > 0 {
