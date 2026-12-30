@@ -185,8 +185,8 @@ func Example() {
 		panic(err)
 	}
 	// Output:
-	// snapshot 2026-12-30T12:00:00Z
-	// TASK-7 Check metrics open planning=ready [ready] [97]
+	// Snapshot: 2026-12-30T12:00:00Z
+	// TASK-7  Check metrics
 }
 
 func TestPlanningFilters(t *testing.T) {

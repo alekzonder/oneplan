@@ -8,17 +8,20 @@ work offline.
 
 ```console
 $ oneplan ready
-hr53 Restore a backup open planning=ready [ready] [1]
-n5uy Implement refunds open planning=ready [ready] [1 1 1]
+hr53  Restore a backup
+n5uy  Implement refunds  ·  Payment refunds / Refund API
 
 $ oneplan explain h6pr
-h6pr Test refunds open planning=ready [1 1 2] -> n5uy | h6pr waits for n5uy (open)
+h6pr  Test refunds
+  In: Payment refunds / Refund API
+  Position: 1 / 1 / 2
+Not ready
+  - waits for n5uy  Implement refunds [open]
 ```
 
 The tests are specified and waiting for the implementation. Running
 `oneplan done n5uy` archives the implementation and brings the tests into
-the queue. The numbers in brackets show each task’s position from the
-root down, with 1 first.
+the queue. The position in `explain` follows the hierarchy from the root, with 1 first.
 
 ## How it works
 

@@ -67,7 +67,7 @@ func Commands(load func(name string) (View, error), jsonOutput *bool) []*cobra.C
 				case "check":
 					return v.printCheck(out, result)
 				default:
-					result.print(out)
+					return v.print(out, name, result, opts)
 				}
 			}
 			if err == nil && name == "check" && (len(result.Cycles) > 0 || len(result.Tasks) > 0) {
@@ -305,49 +305,4 @@ func (out report) list(w io.Writer, tasks map[string]module.Task) error {
 		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", item.ID, key, item.State, item.Planning, rank, strings.Join(strings.Fields(item.Title), " "))
 	}
 	return table.Flush()
-}
-func (out report) print(w io.Writer) {
-	if out.Snapshot != "" {
-		fmt.Fprintln(w, "snapshot", out.Snapshot)
-	}
-	for _, k := range slices.Sorted(maps.Keys(out.Counts)) {
-		fmt.Fprintln(w, k, out.Counts[k])
-	}
-	for _, item := range out.Tasks {
-		fmt.Fprint(w, strings.Repeat("  ", item.Depth), item.Key, " ", item.Title)
-		if item.Context {
-			fmt.Fprint(w, " [context]")
-		}
-		if item.State != "" {
-			fmt.Fprint(w, " ", item.State)
-		}
-		if item.Planning != "" {
-			fmt.Fprint(w, " planning=", item.Planning)
-		}
-		if item.Ready {
-			fmt.Fprint(w, " [ready]")
-		}
-		if len(item.Path) > 0 {
-			fmt.Fprint(w, " ", item.Path)
-		}
-		if len(item.Projects) > 0 {
-			fmt.Fprint(w, " ", item.Projects)
-		}
-		if len(item.Depends) > 0 {
-			fmt.Fprint(w, " -> ", strings.Join(item.Depends, ", "))
-		}
-		for _, msg := range item.Reasons {
-			fmt.Fprint(w, " | ", msg)
-		}
-		for _, msg := range item.Warnings {
-			fmt.Fprint(w, " | warning: ", msg)
-		}
-		fmt.Fprintln(w)
-		for _, field := range slices.Sorted(maps.Keys(item.Task)) {
-			fmt.Fprintln(w, field, item.Task[field])
-		}
-	}
-	for _, cycle := range out.Cycles {
-		fmt.Fprintln(w, "cycle", strings.Join(cycle, " -> "))
-	}
 }

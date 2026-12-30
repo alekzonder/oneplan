@@ -165,6 +165,7 @@ func run(cmd *cobra.Command, args []string, asJSON bool) error {
 		return err
 	}
 	defer w.Close()
+	w.human = !asJSON
 	if err = w.execute(cmd, args); err != nil {
 		return err
 	}
@@ -183,20 +184,18 @@ func run(cmd *cobra.Command, args []string, asJSON bool) error {
 			return err
 		}
 	} else {
-		if cmd.Name() == "status" && w.Time == "" {
-			fmt.Fprintln(out, "Not synchronized yet.")
-		} else if report && w.Time != "" {
-			fmt.Fprintln(out, "Snapshot:", w.Time)
+		if report {
+			w.printReport(out, items, cmd.Name() == "diff")
 		}
-		for _, item := range items {
-			b, err := json.MarshalIndent(item, "", "  ")
-			if err != nil {
-				return err
+		if w.preview != nil {
+			for _, k := range keys(w.preview) {
+				fmt.Fprintln(out, w.label(k))
+				planning.Change{From: w.Docs[k].Path, To: w.preview[k]}.Print(out)
 			}
-			fmt.Fprintln(out, string(b))
-		}
-		for _, line := range w.Log {
-			fmt.Fprintln(out, line)
+		} else {
+			for _, line := range w.Log {
+				fmt.Fprintln(out, line)
+			}
 		}
 		for _, line := range w.Problems {
 			fmt.Fprintln(cmd.ErrOrStderr(), line)

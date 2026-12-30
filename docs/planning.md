@@ -17,13 +17,18 @@ hr53  -    open    ready     1           Restore a backup
 n5uy  -    open    ready     1           Implement refunds
 h6pr  -    open    ready     2           Test refunds
 $ oneplan ready
-hr53 Restore a backup open planning=ready [ready] [1]
-n5uy Implement refunds open planning=ready [ready] [1 1 1]
+hr53  Restore a backup
+n5uy  Implement refunds  ·  Payment refunds / Refund API
 $ oneplan explain h6pr
-h6pr Test refunds open planning=ready [1 1 2] -> n5uy | h6pr waits for n5uy (open)
+h6pr  Test refunds
+  In: Payment refunds / Refund API
+  Position: 1 / 1 / 2
+Not ready
+  - waits for n5uy  Implement refunds [open]
 ```
 
-Your IDs will differ. Use `oneplan ready --limit 3` for the first three
+The queue lists tasks in priority order. A project task includes its parent
+titles, starting at the root. Your IDs will differ. Use `oneplan ready --limit 3` for the first three
 eligible tasks. Zero returns the whole queue. When a snapshot exists,
 the first line shows its timestamp. Refresh it with `oneplan pull`.
 
@@ -45,8 +50,8 @@ $ oneplan list --completed
 ID    KEY  STATUS  PLANNING  IMPORTANCE  TITLE
 n5uy  -    done    ready     1           Implement refunds
 $ oneplan ready
-hr53 Restore a backup open planning=ready [ready] [1]
-h6pr Test refunds open planning=ready [ready] [1 1 1] -> n5uy
+hr53  Restore a backup
+h6pr  Test refunds  ·  Payment refunds / Refund API
 ```
 
 Use `oneplan cancel <id>` to mark work `cancelled`. A cancelled dependency
@@ -70,14 +75,15 @@ story itself must finish before the dependency clears. Local additions
 take effect immediately. Removing a published dependency locally leaves
 it in force until the snapshot confirms removal.
 
-Use `oneplan blocked` to see exclusions or `oneplan explain <id>` to inspect
+The `blocked` view lists open leaves with their blockers first, then groups
+parent tasks and other execution states separately. Use `oneplan explain <id>` to inspect
 one decision. A published task accepts either its ID or its external key.
 The graph retains archived dependencies so you can trace the sequence.
 
 ## Read the order
 
 Oneplan compares local positions from root to leaf, smallest first.
-A path of `[1 3]` precedes `[2 1]`. Equal paths use the permanent ID.
+A position of `1 / 3` precedes `2 / 1`. Equal paths use the permanent ID.
 Positions above 99 follow the same rule. A single project can supply
 the first rank. Multiple project memberships or missing importance
 produce a warning and an undefined path. Known paths come first.
@@ -86,15 +92,15 @@ produce a warning and an undefined path. Known paths come first.
 
 | Command | Result |
 | --- | --- |
-| `oneplan overview` | Counts by local planning status |
+| `oneplan overview` | Number available to start, total and counts by planning status |
 | `oneplan list` | Active tasks including drafts |
-| `oneplan show h6pr` | Draft fields and description |
+| `oneplan show h6pr` | Task fields, named links and Markdown description |
 | `oneplan tree` | Hierarchy with local changes |
 | `oneplan tree TASK-7 --depth 1` | Selected root and its immediate children. Depth zero shows just the root |
 | `oneplan tree --tracker` | Saved hierarchy including context records |
 | `oneplan graph` | Tasks and their effective dependencies |
 | `oneplan graph TASK-7` | Selected subtree and its blockers, including dependencies outside the branch |
-| `oneplan dep list TASK-7` | Direct and inherited dependencies |
+| `oneplan dep list TASK-7` | Direct and inherited dependencies. Without an argument, skips tasks without links |
 | `oneplan dep tree TASK-7` | Dependency chains |
 | `oneplan dep tree TASK-7 --reverse` | Tasks waiting on this blocker, including inherited and indirect dependencies |
 | `oneplan dep cycles` | Cycles through parent and dependency links |

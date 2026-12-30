@@ -36,15 +36,7 @@ func (v View) printCheck(w io.Writer, out report) error {
 			fmt.Fprintln(w, "  -", msg)
 		}
 		if change, ok := v.Layout[item.Key]; ok {
-			from, to := change.From, change.To
-			switch {
-			case from == to:
-				fmt.Fprintln(w, "  Update metadata in", from)
-			case filepath.Dir(from) == filepath.Dir(to):
-				fmt.Fprintf(w, "  Rename %s → %s\n", filepath.Base(from), filepath.Base(to))
-			default:
-				fmt.Fprintf(w, "  Move from  %s\n         to  %s\n", from, to)
-			}
+			change.Print(w)
 		}
 	}
 	if len(v.Layout) > 0 {
@@ -108,4 +100,16 @@ func (r row) graphStatus(items map[string]row) string {
 		}
 	}
 	return state
+}
+
+func (change Change) Print(w io.Writer) {
+	from, to := change.From, change.To
+	switch {
+	case from == to:
+		fmt.Fprintln(w, "  Update metadata in", from)
+	case filepath.Dir(from) == filepath.Dir(to):
+		fmt.Fprintf(w, "  Rename %s → %s\n", filepath.Base(from), filepath.Base(to))
+	default:
+		fmt.Fprintf(w, "  Move from  %s\n         to  %s\n", from, to)
+	}
 }
