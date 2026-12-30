@@ -113,11 +113,14 @@ local. When you want to create a Tracker issue from the draft, run
 ```sh
 oneplan ready --project 42 --limit 5
 oneplan explain SHOP-42 --project 42
-oneplan project list SHOP-42
-oneplan project add SHOP-42 42
+oneplan task project list SHOP-42
+oneplan task project add SHOP-42 42 --secondary
 oneplan diff SHOP-42
 oneplan push SHOP-42
 ```
+
+From 0.5, use `oneplan task project set SHOP-42 42` to replace the primary
+project. The old `oneplan project` commands have been removed.
 
 Project queues use confirmed membership and dependencies plus your local
 planning status. Run `oneplan ready --all` for the local queue including drafts.

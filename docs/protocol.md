@@ -20,7 +20,8 @@ $ go run ./cmd/oneplan-yandex-tracker describe | jq '{name, protocol, capabiliti
     "pull",
     "get",
     "validate",
-    "push"
+    "push",
+    "cache"
   ],
   "order": {
     "min": 0,
@@ -72,6 +73,20 @@ Each request includes expanded `params`. Treat the full `task` as context.
 Reject unsupported changes. Use `version` as an opaque string and `links`
 to identify existing relationships. Return an error if a precondition fails.
 
+For a definitive refusal before any write, a module can return an error
+with `rejected: true` on validate or push. Never use this for timeouts,
+partial changes or stale versions.
+
+## Cache module data
+
+Protocol 3 modules may advertise the optional `cache` capability. The core
+passes the previous JSON value in `cache` and sets `refresh_cache` on an
+explicit `oneplan pull --refresh-cache`. Rebuild the directory on refresh.
+A complete pull or get may return a replacement `cache`. Omit it to preserve
+the previous value. The workspace stores it atomically under
+`.oneplan/cache/modules/<name>.json`. Keep it disposable, validate its
+scope and contents, and never include secrets, parameters or personal data.
+
 ## Report project roles
 
 Protocol 3 replaces flat project lists. Use `module.ProjectRoles` to build
@@ -93,7 +108,7 @@ For a regular task, include a nonempty `version` and `task.title`, a string
 Set `selected` for direct query matches. Visit all children recursively and
 set `descendant` for those reached below a match unless they match directly.
 Leave both flags false on context records. Supply `children` for tree checks
-and set `mine` for tasks assigned to the current user. Use `open`, `in_progress`, `closed`, `cancelled` or
+and set `mine` for tasks assigned to the current user. Use `open`, `in_progress`, `paused`, `closed`, `cancelled` or
 `unknown` for `state`. Only `closed` confirms successful completion.
 Keep the raw provider status in `task.status`. Supply the UTC completion
 time in `completed_at` as RFC 3339 when available. Supply an empty object for a complete empty selection.
