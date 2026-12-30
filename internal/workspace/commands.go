@@ -11,17 +11,21 @@ import (
 	"strings"
 )
 
-func (w *Workspace) remote(op string, args []string) error {
+func (w *Workspace) remote(op string, args []string, refresh bool) error {
 	data, err := w.root.ReadFile("oneplan.yaml")
 	if err != nil {
 		return err
 	}
-	c, err := provider.Open(data)
+	p, err := provider.Open(data)
 	if err != nil {
 		return err
 	}
-	w.Fields = c.Desc.Fields
-	w.Order = c.Desc.Order
+	w.Fields = p.Desc.Fields
+	w.Order = p.Desc.Order
+	c, err := w.cached(p, p.Desc, refresh)
+	if err != nil {
+		return err
+	}
 	if op == "publish" {
 		if err = w.Organize(false); err != nil {
 			return err
@@ -85,6 +89,9 @@ func (w *Workspace) fillReport(k string, item Task, diff bool, b *Batch) {
 	changes := w.changes(k)
 	if b != nil {
 		changes = b.Jobs[k]
+		if reason := b.rejected[k]; reason != "" {
+			item["warning"] = reason
+		}
 	}
 	if len(changes) > 0 {
 		item["push"] = changes
@@ -101,7 +108,7 @@ func (w *Workspace) fillReport(k string, item Task, diff bool, b *Batch) {
 	if e.Warning != "" && !diff {
 		item["warning"] = e.Warning
 	}
-	if e.OrderIssue != "" {
+	if b == nil && e.OrderIssue != "" {
 		item["order_issue"] = e.OrderIssue
 	}
 }
@@ -119,7 +126,7 @@ func (w *Workspace) execute(cmd *cobra.Command, args []string) error {
 		if negative || len(args) != 2 {
 			return fmt.Errorf("provide either a confirmed key or --not-created")
 		}
-		return w.remote(op, args)
+		return w.remote(op, args, false)
 	case "status":
 		return w.Organize(true)
 	case "organize":
@@ -151,7 +158,8 @@ func (w *Workspace) execute(cmd *cobra.Command, args []string) error {
 		}
 		return fmt.Errorf("missing position")
 	default:
-		return w.remote(op, args)
+		refresh, _ := cmd.Flags().GetBool("refresh-cache")
+		return w.remote(op, args, refresh)
 	}
 }
 func run(cmd *cobra.Command, args []string, asJSON bool) error {
@@ -198,7 +206,7 @@ func run(cmd *cobra.Command, args []string, asJSON bool) error {
 		}
 	} else {
 		if report {
-			w.printReport(out, items, false)
+			w.printReport(out, items, false, false)
 		}
 		if w.preview != nil {
 			for _, k := range keys(w.preview) {
@@ -240,6 +248,7 @@ func Commands(asJSON *bool) []*cobra.Command {
 			if err := w.Organize(true); err != nil {
 				return v, err
 			}
+			v.OrderDiagnostics = w.orderDiagnostics()
 			v.Layout = map[string]planning.Change{}
 			for k, to := range w.preview {
 				v.Layout[k] = planning.Change{From: w.Docs[k].Path, To: to}
@@ -295,10 +304,14 @@ func Commands(asJSON *bool) []*cobra.Command {
 		}
 		commands = append(commands, c)
 	}
-	return append(commands, move, recoverCmd, organize, projectCommand(asJSON),
+	task := &cobra.Command{Use: "task", Short: "Manage task membership"}
+	task.AddCommand(projectCommand(asJSON))
+	pull := command("pull", "Refresh and merge remote tasks")
+	pull.Flags().Bool("refresh-cache", false, "Rebuild the module cache")
+	return append(commands, move, recoverCmd, organize, task,
 		command("start <task>", "Start work on a local task"), command("reopen <task>", "Return a local task to the active tree"),
 		command("init", "Initialize a local workspace"), command("status", "Show workspace changes and pending creations"),
-		command("edit <task>", "Open the Markdown file in EDITOR"), command("pull", "Refresh and merge remote tasks"),
+		command("edit <task>", "Open the Markdown file in EDITOR"), pull,
 
 		command("publish <task>", "Create a remote task from one draft"),
 		command("resolve <task> <field> <local|remote>", "Resolve a field conflict"),

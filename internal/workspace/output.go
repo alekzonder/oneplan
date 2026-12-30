@@ -19,7 +19,7 @@ func (w *Workspace) label(k string) string {
 	return id + "  " + strings.Join(strings.Fields(text(d.Task["title"])), " ")
 }
 
-func (w *Workspace) printReport(out io.Writer, items []Task, diff bool) {
+func (w *Workspace) printReport(out io.Writer, items []Task, diff, blocked bool) {
 	if w.Time != "" {
 		fmt.Fprintln(out, "Snapshot:", w.Time)
 	} else {
@@ -45,7 +45,7 @@ func (w *Workspace) printReport(out io.Writer, items []Task, diff bool) {
 			printFields(out, item, diff)
 		}
 	}
-	if len(items) == len(drafts) && len(w.preview) == 0 {
+	if !blocked && len(items) == len(drafts) && len(w.preview) == 0 {
 		fmt.Fprintln(out, "No changes to published tasks.")
 	}
 	if len(drafts) > 0 {

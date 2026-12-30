@@ -297,7 +297,7 @@ func checkOrderPreview(t *testing.T, w *Workspace, f *fake, b Batch) {
 	}
 	out.Reset()
 	w.printBatch(&out, b, w.reportFor(true, &b))
-	if strings.Count(out.String(), "Duplicate importance 90") != 1 || !strings.Contains(out.String(), "No changes sent") {
+	if strings.Contains(out.String(), "No changes to published tasks") || strings.Count(out.String(), "Duplicate importance 90") != 1 || !strings.Contains(out.String(), "No changes sent") {
 		t.Fatal(out.String())
 	}
 }

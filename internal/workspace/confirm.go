@@ -48,7 +48,10 @@ func (w *Workspace) runBatch(cmd *cobra.Command, args []string, asJSON bool) err
 		if err != nil {
 			return err
 		}
-		c = p
+		c, err = w.cached(p, p.Desc, false)
+		if err != nil {
+			return err
+		}
 		w.Fields = p.Desc.Fields
 		w.Order = p.Desc.Order
 	}
@@ -106,6 +109,9 @@ func (w *Workspace) submit(cmd *cobra.Command, c Caller, b Batch, data []byte, s
 	}
 	if asJSON {
 		result := Task{"snapshot": w.Time, "changes": items, "messages": w.Log, "problems": append(w.Problems, b.Problems...), "selected": keys(b.Selected), "added": keys(b.Added), "skipped": b.Skipped, "sent": sent}
+		if len(b.OrderDiagnostics) > 0 {
+			result["order_diagnostics"] = b.OrderDiagnostics
+		}
 		if err != nil {
 			result["error"] = err.Error()
 		}
@@ -159,7 +165,10 @@ func (w *Workspace) printBatch(out io.Writer, b Batch, items []Task) {
 		fmt.Fprintln(out, "Selected:", strings.Join(keys(b.Selected), ", "))
 		fmt.Fprintln(out, "Also affected (importance only):", strings.Join(keys(b.Added), ", "))
 	}
-	w.printReport(out, items, true)
+	w.printReport(out, items, true, len(b.Problems) > 0)
+	for _, d := range b.OrderDiagnostics {
+		fmt.Fprintln(out, d.Message)
+	}
 	for _, msg := range b.Problems {
 		fmt.Fprintln(out, "  !", msg)
 	}
