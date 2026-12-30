@@ -7,6 +7,7 @@ import (
 	"github.com/alekzonder/oneplan/internal/provider"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
+	"maps"
 	"strings"
 )
 
@@ -58,7 +59,7 @@ func (w *Workspace) reportFor(diff bool, b *Batch) []Task {
 				continue
 			}
 			if diff {
-				item["base"] = e.Base
+				item["base"] = maps.Clone(e.Base)
 				item["local"] = d.Task
 				item["remote"] = w.Records[k].Task
 			}

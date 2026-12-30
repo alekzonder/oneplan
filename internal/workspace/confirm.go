@@ -92,7 +92,8 @@ func (w *Workspace) submit(cmd *cobra.Command, c Caller, b Batch, data []byte, s
 		if refreshErr := w.pull(c, true); refreshErr != nil {
 			return errors.Join(err, refreshErr)
 		}
-		scope, scopeErr := w.Scope(cmd.Flags().Args(), b.tree, cmd.Flags().Changed("skip-unavailable"))
+		skip, _ := cmd.Flags().GetBool("skip-unavailable")
+		scope, scopeErr := w.Scope(cmd.Flags().Args(), b.tree, skip)
 		if scopeErr != nil {
 			return errors.Join(err, scopeErr)
 		}

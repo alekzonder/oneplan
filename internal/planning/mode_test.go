@@ -175,3 +175,31 @@ func TestNullIdentities(t *testing.T) {
 		t.Fatal(string(b), err)
 	}
 }
+
+func TestOnlyPrimaryProjectsRankRoots(t *testing.T) {
+	v := snapshot()
+	v.Order = &module.Order{Descending: true}
+	v.add("A", "", 1)
+	v.Remote["project:10"] = module.Record{State: "unknown", Task: module.Task{"importance": 20}}
+	v.Remote["project:42"] = module.Record{State: "unknown", Task: module.Task{"importance": 90}}
+	for _, task := range []module.Task{v.Local["A"], v.Remote["A"].Task} {
+		task["projects"] = module.ProjectRoles(10, []int{42})
+	}
+	if got := run(t, v, "check").Tasks; len(got) != 0 {
+		t.Fatal(got)
+	}
+	for _, mode := range []string{"--all", "--published"} {
+		if item := run(t, v, "ready", mode).Tasks[0]; !slices.Equal(item.Path, []int{1, 1}) {
+			t.Fatal(item)
+		}
+	}
+	v.add("B", "", 1)
+	for _, task := range []module.Task{v.Local["B"], v.Remote["B"].Task} {
+		task["projects"] = module.ProjectRoles(42, nil)
+	}
+	for _, mode := range []string{"--all", "--published"} {
+		if items := run(t, v, "ready", mode).Tasks; items[0].Key != "B" || !slices.Equal(items[1].Path, []int{2, 1}) {
+			t.Fatal(items)
+		}
+	}
+}

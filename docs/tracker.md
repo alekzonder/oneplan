@@ -2,6 +2,15 @@
 title: Yandex Tracker
 ---
 
+## Upgrading from 0.3
+
+Install the CLI and module together. Version 0.4 uses protocol 3 and
+stores primary and secondary projects separately. Older Markdown lists
+such as `projects: [project:10]` do not identify the roles. Keep the old
+workspace intact, initialize a separate directory, configure the API URL
+and run `oneplan pull`. Compare and reapply local edits, drafts and planning
+statuses before switching directories. There is no automatic conversion.
+
 ## Connect a workspace
 
 Get an [OAuth token and organization ID](https://yandex.ru/support/tracker/ru/api/access)

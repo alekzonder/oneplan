@@ -134,7 +134,7 @@ func (v View) merged(tracker bool) map[string]module.Task {
 func (v View) query(name, key string, opts options) (report, error) {
 	out := report{Snapshot: v.Time, Tasks: []row{}}
 	tasks := v.merged(opts.tracker || v.published())
-	v.positions = v.externalPositions()
+	v.positions = v.externalPositions(tasks)
 	parents := v.children()
 	if slices.Contains([]string{"ready", "blocked", "list", "show"}, name) {
 		tasks = v.Local
@@ -189,7 +189,7 @@ func (v View) rows(name, key string, opts options, tasks map[string]module.Task,
 		case "show":
 			item.Task = tasks[k]
 		case "check":
-			if !v.needsReview(&item) {
+			if strings.HasPrefix(k, "project:") || !v.needsReview(&item) {
 				continue
 			}
 		case "ready", "blocked":

@@ -95,7 +95,13 @@ func TestDailyWorkflow(t *testing.T) {
 		if got := run("sync", "--json"); !strings.Contains(got, `"sent":false`) || !strings.Contains(run("diff"), "Test the release") {
 			t.Fatal(got)
 		}
-		if got := run("sync", "--yes", "--json"); !strings.Contains(got, `"sent":true`) {
+		got := run("sync", "--yes", "--json")
+		var result struct {
+			Sent    bool
+			Changes []struct{ Base, Push module.Task }
+		}
+		if json.Unmarshal([]byte(got), &result) != nil || !result.Sent || len(result.Changes) != 1 ||
+			result.Changes[0].Base["title"] != "Write tests" || result.Changes[0].Push["title"] != "Test the release" {
 			t.Fatal(got)
 		}
 		if result := run("ready", "--json"); !strings.Contains(result, "T-1") {
@@ -305,6 +311,11 @@ func TestPublishedProjectWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	run("pull")
+	bad := root()
+	bad.SetArgs([]string{"project", "add", "", "42", "--tree"})
+	if bad.Execute() == nil || strings.Contains(run("project", "list", "T-1"), "[42]") {
+		t.Fatal("empty tree changed workspace")
+	}
 	run("update", "T-1", "--planning-status", "ready")
 	run("update", "T-2", "--title", "Unrelated change")
 	run("create", "Local", "--planning-status", "ready")
