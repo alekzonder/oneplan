@@ -8,10 +8,20 @@ import (
 	"os"
 )
 
-const ProtocolVersion = 1
+const ProtocolVersion = 2
 
 type Task map[string]any
+
+// Order describes external importance. Independent writes leave every other record unchanged.
+type Order struct {
+	Min         int  `json:"min"`
+	Max         int  `json:"max"`
+	Descending  bool `json:"descending"`
+	Independent bool `json:"independent"`
+}
+
 type Description struct {
+	Order        *Order            `json:"order,omitempty"`
 	Name         string            `json:"name"`
 	Protocol     int               `json:"protocol"`
 	ParamsSchema json.RawMessage   `json:"params_schema"`
@@ -28,13 +38,14 @@ type Request struct {
 	Links   map[string]string `json:"links,omitempty"`
 }
 type Record struct {
-	Task     Task              `json:"task"`
-	Version  string            `json:"version"`
-	Links    map[string]string `json:"links,omitempty"`
-	Selected bool              `json:"selected"`
-	State    string            `json:"state"`
-	Mine     bool              `json:"mine"`
-	Children []string          `json:"children,omitempty"`
+	CompletedAt string            `json:"completed_at,omitempty"`
+	Task        Task              `json:"task"`
+	Version     string            `json:"version"`
+	Links       map[string]string `json:"links,omitempty"`
+	Selected    bool              `json:"selected"`
+	State       string            `json:"state"`
+	Mine        bool              `json:"mine"`
+	Children    []string          `json:"children,omitempty"`
 }
 type Response struct {
 	Records map[string]Record `json:"records"`

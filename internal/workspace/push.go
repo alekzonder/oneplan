@@ -5,9 +5,7 @@ import (
 	"github.com/alekzonder/oneplan/internal/planning"
 	"github.com/alekzonder/oneplan/pkg/module"
 	"maps"
-	"path/filepath"
 	"slices"
-	"strings"
 )
 
 func (w *Workspace) preflight(k string) error {
@@ -18,8 +16,9 @@ func (w *Workspace) preflight(k string) error {
 	if len(e.Conflicts) > 0 {
 		return fmt.Errorf("resolve conflicts first")
 	}
+	t := w.normalized(w.Docs[k])
 	for f, m := range w.Fields {
-		if m == "pull" && !equal(w.Docs[k].Task[f], e.Base[f]) {
+		if !localField(f) && m == "pull" && !equal(t[f], e.Base[f]) {
 			return fmt.Errorf("read-only field %s", f)
 		}
 	}
@@ -31,7 +30,7 @@ func (w *Workspace) checkRefs(t Task) error {
 		refs = append(refs, p)
 	}
 	for _, k := range refs {
-		if strings.HasSuffix(k, ".md") {
+		if w.Records[k].Task == nil || w.Docs[k] != nil && w.Docs[k].Task["key"] == nil {
 			return fmt.Errorf("unpublished reference %s", k)
 		}
 		if e := w.Entries[k]; e != nil && len(e.Conflicts) > 0 {
@@ -42,6 +41,15 @@ func (w *Workspace) checkRefs(t Task) error {
 		}
 	}
 	return nil
+}
+func (w *Workspace) outgoing(d *Document) Task {
+	t := w.normalized(d)
+	for f := range t {
+		if localField(f) || w.Fields[f] == "local" || f == "status" || f == "priority" || (w.Fields[f] == "" && f != "key" && f != "queue") {
+			delete(t, f)
+		}
+	}
+	return t
 }
 func (w *Workspace) send(c Caller, k string, changes Task) error {
 	if len(changes) == 0 {
@@ -55,7 +63,7 @@ func (w *Workspace) send(c Caller, k string, changes Task) error {
 	if !equal(r.Task, w.Records[k].Task) || r.Version != w.Records[k].Version || !maps.Equal(r.Links, w.Records[k].Links) {
 		return fmt.Errorf("remote changed; run pull")
 	}
-	req := module.Request{Task: w.normalized(d), Changes: changes, Version: r.Version, Links: r.Links}
+	req := module.Request{Task: w.outgoing(d), Changes: changes, Version: r.Version, Links: r.Links}
 	if _, err = c.Call("validate", req); err != nil {
 		return err
 	}
@@ -82,6 +90,9 @@ func (w *Workspace) send(c Caller, k string, changes Task) error {
 	}
 	for f, v := range changes {
 		e.Base[f] = v
+		if f == "importance" {
+			e.Target = nil
+		}
 	}
 	w.Records[k] = after
 	w.remember(d, e)
@@ -143,12 +154,22 @@ func (w *Workspace) batch(only string) (map[string]Task, bool) {
 }
 func (w *Workspace) Push(c Caller, only string) error {
 	jobs, safe := w.batch(only)
+	if only == "" {
+		w.verifyOrders(c, jobs)
+	}
+	failedOrder := map[string]bool{}
 	removals := map[string]Task{}
 	for _, k := range keys(jobs) {
 		changes := jobs[k]
 		deps := changes["depends_on"]
 		delete(changes, "depends_on")
+		if failedOrder[w.group(k)] {
+			delete(changes, "importance")
+		}
 		if err := w.send(c, k, changes); err != nil {
+			if changes["importance"] != nil {
+				failedOrder[w.group(k)] = true
+			}
 			w.problem(k, err)
 			safe = false
 			continue
@@ -180,10 +201,10 @@ func (w *Workspace) Push(c Caller, only string) error {
 	}
 	return nil
 }
-func (w *Workspace) Publish(c Caller, path string) error {
-	d := w.Docs[path]
+func (w *Workspace) Publish(c Caller, id string) error {
+	d := w.Docs[id]
 	if d == nil || text(d.Task["key"]) != "" {
-		return fmt.Errorf("expected a local draft path")
+		return fmt.Errorf("expected a local draft id")
 	}
 	if len(w.Pending) > 0 {
 		return fmt.Errorf("creation already attempted; verify the remote key before recovery")
@@ -192,7 +213,7 @@ func (w *Workspace) Publish(c Caller, path string) error {
 	if err := w.checkRefs(t); err != nil {
 		return err
 	}
-	req := module.Request{Task: t, Changes: w.changes(path), Create: true}
+	req := module.Request{Task: w.outgoing(d), Changes: w.changes(id), Create: true}
 	delete(req.Changes, "depends_on")
 	if t["parent"] != nil {
 		req.Changes["parent"] = t["parent"]
@@ -200,7 +221,7 @@ func (w *Workspace) Publish(c Caller, path string) error {
 	if _, err := c.Call("validate", req); err != nil {
 		return err
 	}
-	w.Pending[path] = ""
+	w.Pending[id] = ""
 	if err := w.persist(); err != nil {
 		return err
 	}
@@ -211,32 +232,32 @@ func (w *Workspace) Publish(c Caller, path string) error {
 	if res.Key == "" {
 		return fmt.Errorf("unconfirmed creation")
 	}
-	w.Pending[path] = res.Key
+	w.Pending[id] = res.Key
 	if err = w.persist(); err != nil {
 		return err
 	}
-	return w.bind(c, path, res.Key, req.Changes)
+	return w.bind(c, id, res.Key, req.Changes)
 }
-func (w *Workspace) NotCreated(path string) error {
-	key, pending := w.Pending[path]
-	if !pending || key != "" || w.Docs[path] == nil || text(w.Docs[path].Task["key"]) != "" {
+func (w *Workspace) NotCreated(id string) error {
+	key, pending := w.Pending[id]
+	if !pending || key != "" || w.Docs[id] == nil || text(w.Docs[id].Task["key"]) != "" {
 		return fmt.Errorf("expected a pending draft without a confirmed key")
 	}
-	delete(w.Pending, path)
+	delete(w.Pending, id)
 	return w.persist()
 }
 
-func (w *Workspace) bind(c Caller, path, k string, created Task) error {
-	d := w.Docs[path]
+func (w *Workspace) bind(c Caller, id, k string, created Task) error {
+	d := w.Docs[id]
 	if linked := w.Docs[k]; linked != nil {
-		if linked.Path != path {
+		if text(linked.Task["id"]) != id {
 			return fmt.Errorf("key already linked to %s", linked.Path)
 		}
 		d = linked
 	}
-	key, ok := w.Pending[path]
+	key, ok := w.Pending[id]
 	if !ok || d == nil || k == "" || (key != "" && key != k) {
-		return fmt.Errorf("invalid recovery for %s", path)
+		return fmt.Errorf("invalid recovery for %s", id)
 	}
 	r, err := get(c, k)
 	if err != nil {
@@ -246,12 +267,13 @@ func (w *Workspace) bind(c Caller, path, k string, created Task) error {
 		return fmt.Errorf("verify title before linking")
 	}
 	d.Task["key"] = k
-	if err = w.save(d); err != nil {
-		return err
-	}
-	delete(w.Docs, path)
+	delete(d.Task, "status")
+	delete(d.Task, "completed_at")
+	delete(w.Docs, id)
 	w.Docs[k] = d
-	w.Entries[k] = &Entry{Path: path, Base: maps.Clone(created)}
+	w.expanded[k] = w.expanded[k] || w.expanded[id]
+	delete(w.expanded, id)
+	w.Entries[k] = &Entry{Path: d.Path, Base: maps.Clone(created)}
 	if created == nil {
 		w.Entries[k].Base = Task{}
 	}
@@ -262,18 +284,11 @@ func (w *Workspace) bind(c Caller, path, k string, created Task) error {
 	if err = w.importOne(k, r); err != nil {
 		return err
 	}
-	for _, doc := range w.Docs {
-		norm := w.normalized(doc)
-		if !equal(norm["parent"], doc.Task["parent"]) || !equal(norm["depends_on"], doc.Task["depends_on"]) {
-			replaceRef(doc, path, k)
-			if err = w.save(doc); err != nil {
-				return err
-			}
-		}
-	}
-	delete(w.Pending, path)
+	set(w.Entries[k].Base, "importance", r.Task["importance"])
+	w.Entries[k].Visible = r.Selected
+	delete(w.Pending, id)
 	w.Log = append(w.Log, "published "+k)
-	if err = w.persist(); err != nil {
+	if err = w.Organize(false); err != nil {
 		return err
 	}
 	if err = w.cache(); err != nil {
@@ -283,19 +298,4 @@ func (w *Workspace) bind(c Caller, path, k string, created Task) error {
 		return nil
 	}
 	return w.Push(c, k)
-}
-func replaceRef(d *Document, path, k string) {
-	match := func(ref string) bool { return filepath.Join(filepath.Dir(d.Path), ref) == path }
-	if match(text(d.Task["parent"])) {
-		d.Task["parent"] = k
-	}
-	if d.Task["depends_on"] != nil {
-		refs := list(d.Task["depends_on"])
-		for i, r := range refs {
-			if match(r) {
-				refs[i] = k
-			}
-		}
-		d.Task["depends_on"] = refs
-	}
 }

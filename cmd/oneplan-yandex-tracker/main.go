@@ -12,7 +12,8 @@ import (
 )
 
 var description = module.Description{
-	Name: "yandex-tracker", Capabilities: []string{"pull", "get", "validate", "push"},
+	Order: &module.Order{Min: 0, Max: 110, Descending: true, Independent: true},
+	Name:  "yandex-tracker", Capabilities: []string{"pull", "get", "validate", "push"},
 	ParamsSchema: json.RawMessage(`{
  "type":"object","additionalProperties":false,
  "required":["token","organization","queries"],

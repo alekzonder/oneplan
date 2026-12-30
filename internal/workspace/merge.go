@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -47,7 +46,7 @@ func set(t Task, f string, v any) {
 }
 func (w *Workspace) remember(d *Document, e *Entry) {
 	e.Path = d.Path
-	e.Local = Task{}
+	e.Local = Task{"importance": d.Task["importance"]}
 	for f, v := range d.Task {
 		switch w.Fields[f] {
 		case "", "local", "push":
@@ -56,18 +55,22 @@ func (w *Workspace) remember(d *Document, e *Entry) {
 	}
 }
 func (w *Workspace) merge(d *Document, e *Entry, r Record, lost bool) {
+	local := w.normalized(d)
 	previous := e.Conflicts
 	e.Conflicts = map[string]any{}
+	if v, ok := previous["importance"]; ok {
+		e.Conflicts["importance"] = v
+	}
 	for f, mode := range w.Fields {
-		if mode == "local" || mode == "push" {
+		if mode == "local" || mode == "push" || localField(f) {
 			continue
 		}
-		b, l, v := e.Base[f], d.Task[f], r.Task[f]
-		if _, present := d.Task[f]; !present && (f == "parent" || f == "importance") && !lost {
+		b, l, v := e.Base[f], local[f], r.Task[f]
+		if _, present := d.Task[f]; !present && f == "parent" && !lost {
 			set(d.Task, f, v)
 			l = v
 		}
-		if equal(l, v) {
+		if equal(l, v) || f == "depends_on" && slices.Equal(sorted(list(l)), sorted(list(v))) {
 			set(e.Base, f, v)
 			continue
 		}
@@ -104,29 +107,29 @@ func (w *Workspace) awaiting(k string) bool {
 }
 func (w *Workspace) importOne(k string, r Record) error {
 	e, d := w.Entries[k], w.Docs[k]
+	if w.ids[k] != nil || d != nil && text(d.Task["key"]) != k {
+		return fmt.Errorf("key %s matches a local id", k)
+	}
 	if d == nil && e == nil && (!r.Selected || w.awaiting(k)) {
 		return nil
 	}
-	if filepath.Base(k) != k || k == "." || k == ".." || k == "" {
+	if !validReference(k) {
 		return fmt.Errorf("invalid key %q", k)
 	}
 	lost := e == nil && d != nil
 	if e == nil {
-		e = &Entry{Base: Task{}, Path: "tasks/" + k + ".md"}
+		e = &Entry{Base: Task{}, cloned: lost}
 		w.Entries[k] = e
 	}
 	if d == nil {
-		if !strings.HasPrefix(e.Path, "tasks/") || filepath.Clean(e.Path) != e.Path || !strings.HasSuffix(e.Path, ".md") {
-			return fmt.Errorf("invalid saved path %s", e.Path)
-		}
 		t := Task{"key": k, "planning_status": "unknown"}
 		maps.Copy(t, e.Local)
 		for f, m := range w.Fields {
-			if m == "pull" || m == "bidirectional" {
+			if !localField(f) && (m == "pull" || m == "bidirectional") {
 				set(t, f, r.Task[f])
 			}
 		}
-		d = &Document{Path: e.Path, Task: t}
+		d = &Document{Task: t}
 		if err := w.assignID(d); err != nil {
 			return err
 		}
@@ -138,9 +141,6 @@ func (w *Workspace) importOne(k string, r Record) error {
 	}
 	w.merge(d, e, r, lost)
 	if d.original == nil || !equal(before, d.Task) {
-		if err := w.save(d); err != nil {
-			return err
-		}
 		w.Log = append(w.Log, "received "+k)
 	}
 	if len(e.Conflicts) > 0 {
@@ -149,16 +149,30 @@ func (w *Workspace) importOne(k string, r Record) error {
 	return nil
 }
 func (w *Workspace) problem(k string, err error) { w.Problems = append(w.Problems, k+": "+err.Error()) }
-func (w *Workspace) Pull(c Caller) error {
+func (w *Workspace) knownKeys() map[string]bool {
 	known := map[string]bool{}
 	for k := range w.Entries {
 		known[k] = true
 	}
 	for k, d := range w.Docs {
-		if text(d.Task["key"]) != "" {
+		t := w.normalized(d)
+		if text(t["key"]) != "" {
 			known[k] = true
 		}
+		refs := slices.Clone(list(t["depends_on"]))
+		if p := text(t["parent"]); p != "" {
+			refs = append(refs, p)
+		}
+		for _, ref := range refs {
+			if w.Docs[ref] == nil && validReference(ref) && !shortID.MatchString(ref) {
+				known[ref] = true
+			}
+		}
 	}
+	return known
+}
+func (w *Workspace) Pull(c Caller) error {
+	known := w.knownKeys()
 	res, err := c.Call("pull", module.Request{Keys: keys(known)})
 	if err != nil {
 		return err
@@ -171,6 +185,8 @@ func (w *Workspace) Pull(c Caller) error {
 			return fmt.Errorf("missing result for %s", k)
 		}
 	}
+	changed := w.changedGroups(res.Records)
+	w.markDepartures(changed, res.Records)
 	for _, k := range keys(res.Records) {
 		if err := w.importOne(k, res.Records[k]); err != nil {
 			return err
@@ -179,37 +195,35 @@ func (w *Workspace) Pull(c Caller) error {
 	for _, k := range keys(res.Missing) {
 		w.problem(k, fmt.Errorf("%s", res.Missing[k]))
 	}
+	for k, r := range res.Records {
+		if e := w.Entries[k]; e != nil && (r.State == "closed" || r.State == "cancelled") {
+			e.Visible = false
+		}
+	}
 	w.Snapshot = Snapshot{time.Now().UTC().Format(time.RFC3339), res.Records, res.Missing}
-	if err = w.persist(); err != nil {
+	w.pulling = true
+	defer func() { w.pulling = false }()
+	if err = w.Organize(false); err != nil {
 		return err
 	}
 	return w.cache()
 }
-func (w *Workspace) normalized(d *Document) Task { return w.resolveRefs(d, false) }
-func (w *Workspace) resolveRefs(d *Document, short bool) Task {
-	t := maps.Clone(d.Task)
-	resolve := func(ref string) string {
-		if !strings.HasSuffix(ref, ".md") {
-			return ref
-		}
-		path := filepath.Join(filepath.Dir(d.Path), ref)
-		for k, doc := range w.Docs {
-			if doc.Path == path {
-				if short && doc.Task["key"] == nil {
-					return text(doc.Task["oneplan_id"])
-				}
-				return k
-			}
-		}
-		return path
+func localField(f string) bool {
+	switch f {
+	case "id", "slug", "planning_status", "importance", "completed_at":
+		return true
 	}
+	return false
+}
+func (w *Workspace) normalized(d *Document) Task {
+	t := maps.Clone(d.Task)
 	if t["parent"] != nil {
-		t["parent"] = resolve(text(t["parent"]))
+		t["parent"] = w.ID(text(t["parent"]))
 	}
 	if t["depends_on"] != nil {
 		deps := slices.Clone(list(t["depends_on"]))
 		for i, s := range deps {
-			deps[i] = resolve(s)
+			deps[i] = w.ID(s)
 		}
 		t["depends_on"] = deps
 	}
@@ -218,13 +232,8 @@ func (w *Workspace) resolveRefs(d *Document, short bool) Task {
 func (w *Workspace) View() planning.View {
 	v := planning.View{Aliases: map[string]string{}, Local: map[string]Task{}, Remote: w.Records, Time: w.Time, Warnings: map[string]string{}, Conflicts: map[string]string{}}
 	for k, d := range w.Docs {
-		id := text(d.Task["oneplan_id"])
-		if text(d.Task["key"]) == "" {
-			k = id
-		}
-		v.Aliases[d.Path] = k
-		v.Aliases[id] = k
-		v.Local[k] = w.resolveRefs(d, true)
+		v.Aliases[text(d.Task["id"])] = k
+		v.Local[k] = w.normalized(d)
 		if e := w.Entries[k]; e != nil {
 			v.Warnings[k] = e.Warning
 			if len(e.Conflicts) > 0 {
@@ -234,17 +243,26 @@ func (w *Workspace) View() planning.View {
 			v.Conflicts[k] = "missing base"
 		}
 	}
+	for k, msg := range w.issues {
+		v.Warnings[k] = strings.TrimSpace(v.Warnings[k] + " " + msg)
+	}
 	return v
 }
 func (w *Workspace) changes(k string) Task {
 	d, e := w.Docs[k], w.Entries[k]
 	out := Task{}
+	if e != nil && e.Target != nil && e.OrderIssue == "" && !equal(*e.Target, e.Base["importance"]) {
+		if _, blocked := e.Conflicts["importance"]; !blocked {
+			out["importance"] = *e.Target
+		}
+	}
+	t := w.normalized(d)
 	for f, m := range w.Fields {
-		if m == "local" || m == "pull" {
+		if m == "local" || m == "pull" || localField(f) || f == "status" || f == "priority" {
 			continue
 		}
-		v, present := d.Task[f]
-		if !present || (v == nil && f != "parent" && f != "importance") {
+		v, present := t[f]
+		if !present || (v == nil && f != "parent") {
 			continue
 		}
 		if e != nil && equal(v, e.Base[f]) {
@@ -264,7 +282,7 @@ func get(c Caller, k string) (Record, error) {
 		return Record{}, err
 	}
 	r, ok := res.Records[k]
-	if !ok {
+	if !ok || res.Partial {
 		return r, fmt.Errorf("cannot read %s: %s", k, res.Missing[k])
 	}
 	return r, nil
@@ -278,6 +296,9 @@ func (w *Workspace) Resolve(c Caller, k, f, side string) error {
 	expected, ok := e.Conflicts[f]
 	if !ok {
 		return fmt.Errorf("no conflict for %s", f)
+	}
+	if f == "importance" {
+		return w.resolveOrder(c, k, side)
 	}
 	r, err := get(c, k)
 	if err != nil {
@@ -298,8 +319,5 @@ func (w *Workspace) Resolve(c Caller, k, f, side string) error {
 	}
 	set(e.Base, f, expected)
 	delete(e.Conflicts, f)
-	if err = w.save(d); err != nil {
-		return err
-	}
-	return w.persist()
+	return w.Organize(false)
 }
