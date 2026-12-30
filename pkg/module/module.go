@@ -3,6 +3,7 @@ package module
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -29,14 +30,16 @@ type Description struct {
 	Capabilities []string          `json:"capabilities"`
 }
 type Request struct {
-	Params  map[string]any    `json:"params"`
-	Keys    []string          `json:"keys,omitempty"`
-	Task    Task              `json:"task,omitempty"`
-	Changes Task              `json:"changes,omitempty"`
-	Before  Task              `json:"before,omitempty"`
-	Version string            `json:"version,omitempty"`
-	Create  bool              `json:"create,omitempty"`
-	Links   map[string]string `json:"links,omitempty"`
+	Cache        json.RawMessage   `json:"cache,omitempty"`
+	RefreshCache bool              `json:"refresh_cache,omitempty"`
+	Params       map[string]any    `json:"params"`
+	Keys         []string          `json:"keys,omitempty"`
+	Task         Task              `json:"task,omitempty"`
+	Changes      Task              `json:"changes,omitempty"`
+	Before       Task              `json:"before,omitempty"`
+	Version      string            `json:"version,omitempty"`
+	Create       bool              `json:"create,omitempty"`
+	Links        map[string]string `json:"links,omitempty"`
 }
 type Record struct {
 	CompletedAt string            `json:"completed_at,omitempty"`
@@ -49,12 +52,18 @@ type Record struct {
 	Mine        bool              `json:"mine"`
 	Children    []string          `json:"children,omitempty"`
 }
+
+// ErrRejected indicates a definitive refusal before any write.
+var ErrRejected = errors.New("operation rejected")
+
 type Response struct {
-	Records map[string]Record `json:"records"`
-	Key     string            `json:"key,omitempty"`
-	Missing map[string]string `json:"missing,omitempty"`
-	Partial bool              `json:"partial,omitempty"`
-	Error   string            `json:"error,omitempty"`
+	Rejected bool              `json:"rejected,omitempty"`
+	Cache    json.RawMessage   `json:"cache,omitempty"`
+	Records  map[string]Record `json:"records"`
+	Key      string            `json:"key,omitempty"`
+	Missing  map[string]string `json:"missing,omitempty"`
+	Partial  bool              `json:"partial,omitempty"`
+	Error    string            `json:"error,omitempty"`
 }
 
 func Text(v any) string {

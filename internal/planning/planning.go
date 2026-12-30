@@ -12,18 +12,34 @@ import (
 
 type Change struct{ From, To string }
 
+type OrderRow struct {
+	Position int    `json:"position"`
+	Key      string `json:"key"`
+	Value    any    `json:"value"`
+}
+
+type OrderDiagnostic struct {
+	Group   string     `json:"group"`
+	Kind    string     `json:"kind"`
+	Keys    []string   `json:"keys"`
+	Local   []OrderRow `json:"local"`
+	Message string     `json:"message"`
+	Pending bool       `json:"pending"`
+}
+
 type View struct {
-	Config    Config
-	Missing   map[string]string
-	Order     *module.Order
-	positions map[string]int
-	Layout    map[string]Change
-	Aliases   map[string]string
-	Local     map[string]module.Task
-	Remote    map[string]module.Record
-	Conflicts map[string]string
-	Warnings  map[string]string
-	Time      string
+	OrderDiagnostics []OrderDiagnostic
+	Config           Config
+	Missing          map[string]string
+	Order            *module.Order
+	positions        map[string]int
+	Layout           map[string]Change
+	Aliases          map[string]string
+	Local            map[string]module.Task
+	Remote           map[string]module.Record
+	Conflicts        map[string]string
+	Warnings         map[string]string
+	Time             string
 }
 
 type row struct {
@@ -176,7 +192,9 @@ func (v View) assess(key string, parents map[string]children) row {
 	for _, child := range r.Children {
 		item.unavailable(v.Missing, "child", child)
 	}
-	if item.State != "open" {
+	if item.State == "paused" {
+		item.Reasons = append(item.Reasons, "Status is paused ("+cmp.Or(module.Text(r.Task["status"]), "paused")+")")
+	} else if item.State != "open" {
 		item.Reasons = append(item.Reasons, "execution state is not open")
 	}
 	if c, has := parents[key]; has {

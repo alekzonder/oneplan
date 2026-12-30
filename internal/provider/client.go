@@ -129,6 +129,9 @@ func (c *Client) Call(op string, r module.Request) (module.Response, error) {
 				msg = strings.ReplaceAll(msg, s, "[redacted]")
 			}
 		}
+		if out.Rejected && !out.Partial && (op == "push" || op == "validate") {
+			return out, fmt.Errorf("%w: %s", module.ErrRejected, msg)
+		}
 		return out, errors.New(msg)
 	}
 	if out.Partial {

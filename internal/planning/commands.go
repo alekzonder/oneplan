@@ -13,11 +13,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func (r report) needsReview() bool {
+	return len(r.Tasks) > 0 || len(r.Cycles) > 0 || slices.ContainsFunc(r.OrderDiagnostics, func(d OrderDiagnostic) bool { return d.Pending })
+}
+
 type report struct {
-	Snapshot string         `json:"snapshot"`
-	Tasks    []row          `json:"tasks"`
-	Cycles   [][]string     `json:"cycles,omitempty"`
-	Counts   map[string]int `json:"counts,omitempty"`
+	OrderDiagnostics []OrderDiagnostic `json:"order_diagnostics,omitempty"`
+	Snapshot         string            `json:"snapshot"`
+	Tasks            []row             `json:"tasks"`
+	Cycles           [][]string        `json:"cycles,omitempty"`
+	Counts           map[string]int    `json:"counts,omitempty"`
 }
 
 type options struct {
@@ -73,7 +78,7 @@ func Commands(load func(name string) (View, error), jsonOutput *bool) []*cobra.C
 					return v.print(out, name, result, opts)
 				}
 			}
-			if err == nil && name == "check" && (len(result.Cycles) > 0 || len(result.Tasks) > 0) {
+			if err == nil && name == "check" && result.needsReview() {
 				return fmt.Errorf("plan needs review")
 			}
 			return err
@@ -150,6 +155,9 @@ func (v View) query(name, key string, opts options) (report, error) {
 	case "graph":
 		return v.graph(tasks, parents, key), nil
 	case "check", "dep cycles":
+		if name == "check" {
+			out.OrderDiagnostics = v.OrderDiagnostics
+		}
 		out.Cycles = Cycles(tasks)
 		if name == "dep cycles" {
 			return out, nil

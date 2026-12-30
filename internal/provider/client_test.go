@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -35,6 +36,19 @@ func TestIncompleteRead(t *testing.T) {
 		}
 		if _, err := c.Call("pull", module.Request{Keys: []string{"X-1"}}); err == nil {
 			t.Error(body)
+		}
+	}
+}
+
+func TestDefinitiveRejection(t *testing.T) {
+	c := Client{path: filepath.Join(t.TempDir(), "oneplan-demo")}
+	for _, op := range []string{"validate", "push", "pull"} {
+		if err := os.WriteFile(c.path, []byte("#!/bin/sh\necho '{\"error\":\"unsupported\",\"rejected\":true}'"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		_, err := c.Call(op, module.Request{})
+		if errors.Is(err, module.ErrRejected) != (op != "pull") {
+			t.Fatal(op, err)
 		}
 	}
 }

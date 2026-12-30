@@ -20,7 +20,13 @@ func (r row) label() string {
 }
 
 func (v View) printCheck(w io.Writer, out report) error {
-	if len(out.Tasks) == 0 && len(out.Cycles) == 0 {
+	for _, d := range out.OrderDiagnostics {
+		fmt.Fprintln(w, d.Message)
+	}
+	if !out.needsReview() {
+		if len(out.OrderDiagnostics) > 0 {
+			return nil
+		}
 		fmt.Fprintln(w, "No issues found.")
 		return nil
 	}

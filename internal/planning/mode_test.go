@@ -203,3 +203,31 @@ func TestOnlyPrimaryProjectsRankRoots(t *testing.T) {
 		}
 	}
 }
+
+func TestPausedLeaf(t *testing.T) {
+	v := snapshot()
+	v.add("A", "", 1)
+	v.add("B", "", 2, "A")
+	v.state("A", "paused")
+	v.Remote["A"].Task["status"] = "onHold"
+	v.Local["A"]["status"] = "onHold"
+	expectReady(t, v)
+	if item := run(t, v, "explain", "A").Tasks[0]; !slices.Contains(item.Reasons, "Status is paused (onHold)") {
+		t.Fatal(item)
+	}
+	if items := run(t, v, "check").Tasks; len(items) != 0 {
+		t.Fatal(items)
+	}
+}
+
+func TestCheckOrderWarnings(t *testing.T) {
+	v := snapshot()
+	for _, pending := range []bool{false, true} {
+		v.OrderDiagnostics = []OrderDiagnostic{{Message: "Duplicate importance 90 on A, B", Pending: pending}}
+		out, err := v.query("check", "", options{})
+		var buf bytes.Buffer
+		if err != nil || (v.printCheck(&buf, out) != nil) != pending || !strings.Contains(buf.String(), "90 on A, B") {
+			t.Fatal(buf.String(), err)
+		}
+	}
+}
