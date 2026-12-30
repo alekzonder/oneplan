@@ -104,6 +104,41 @@ produce a warning and an undefined path. Known paths come first.
 
 Graph stages start at 1 for tasks without dependencies. Each later stage comes after the last stage of its blockers. Tasks sharing a stage have no dependency on one another and can potentially run in parallel. The graph includes closed dependencies to show the full sequence. Use `ready` to check which tasks can start now. Missing dependencies and dependency cycles leave the affected tasks without a stage.
 
+Each stage appears once. A task marked `ready` can start now. A line
+marked `requires` names a dependency and shows its current status.
+
+```console
+$ oneplan graph
+Stage 1
+  ready         3iae  Build API
+
+Stage 2
+  blocked       zywj  Test API
+      ↳ requires 3iae  Build API [ready]
+```
+
+## Check manual edits
+
+After changing the position of Test API to 1 in YAML, check the proposed
+renames. Files in the same directory show their names. Moves between
+directories show both paths. A normal dependency does not trigger a warning.
+
+```console
+$ oneplan check
+3iae  Build API
+  Rename 0001-build-api-3iae.md → 0002-build-api-3iae.md
+
+zywj  Test API
+  Rename 0002-test-api-zywj.md → 0001-test-api-zywj.md
+
+Preview: oneplan organize --dry-run
+Apply:   oneplan organize
+```
+
+The check exits with a nonzero status while issues remain. Run
+`oneplan organize` to apply the layout and `oneplan check` to verify it.
+Use `--json` for structured results including full target paths.
+
 ## Use JSON with a planner
 
 Read `snapshot` for freshness and `tasks` for the queue. Inspect `reasons` and `warnings` when explaining a decision.

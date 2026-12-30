@@ -283,6 +283,9 @@ func (w *Workspace) Organize(dry bool) error {
 		return err
 	}
 	paths := map[string]string{}
+	if dry {
+		w.preview = map[string]string{}
+	}
 	for _, k := range keys(w.Docs) {
 		d := w.Docs[k]
 		to := w.target(k, numbers)
@@ -291,7 +294,7 @@ func (w *Workspace) Organize(dry bool) error {
 			continue
 		}
 		if dry {
-			w.issues[k] = "run oneplan organize: " + to
+			w.preview[k] = to
 			w.Log = append(w.Log, fmt.Sprintf("%s  %s -> %s", k, d.Path, to))
 		} else {
 			w.Log = append(w.Log, text(d.Task["id"])+"  "+to)

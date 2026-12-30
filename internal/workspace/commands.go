@@ -219,6 +219,10 @@ func Commands(asJSON *bool) []*cobra.Command {
 			if err := w.Organize(true); err != nil {
 				return v, err
 			}
+			v.Layout = map[string]planning.Change{}
+			for k, to := range w.preview {
+				v.Layout[k] = planning.Change{From: w.Docs[k].Path, To: to}
+			}
 			for k, msg := range w.issues {
 				v.Warnings[k] = strings.TrimSpace(v.Warnings[k] + " " + msg)
 			}

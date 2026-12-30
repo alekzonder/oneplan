@@ -59,10 +59,16 @@ func Commands(load func(name string) (View, error), jsonOutput *bool) []*cobra.C
 			if *jsonOutput {
 				err = json.NewEncoder(out).Encode(result)
 			} else {
-				if name == "list" {
+				switch name {
+				case "list":
 					return result.list(out, v.Local)
+				case "graph":
+					result.printGraph(out)
+				case "check":
+					return v.printCheck(out, result)
+				default:
+					result.print(out)
 				}
-				result.print(out)
 			}
 			if err == nil && name == "check" && (len(result.Cycles) > 0 || len(result.Tasks) > 0) {
 				return fmt.Errorf("plan needs review")
@@ -152,7 +158,7 @@ func (v View) query(name, key string, opts options) (report, error) {
 		case "show":
 			item.Task = tasks[k]
 		case "check":
-			if !v.needsReview(item) {
+			if !v.needsReview(&item) {
 				continue
 			}
 		case "ready", "blocked":
@@ -179,19 +185,33 @@ func (v View) archived(item row) bool {
 	return completed(item.State)
 }
 
-func (v View) needsReview(item row) bool {
-	if v.Conflicts[item.Key] != "" || len(item.Warnings) > 0 || !validLinks(v.Local[item.Key]) || !validLinks(v.Remote[item.Key].Task) {
-		return true
+func (v View) needsReview(item *row) bool {
+	issues := slices.Clone(item.Warnings)
+	if conflict := v.Conflicts[item.Key]; conflict != "" {
+		issues = append(issues, "Sync conflict: "+conflict)
+	}
+	if !validLinks(v.Local[item.Key]) || !validLinks(v.Remote[item.Key].Task) {
+		issues = append(issues, "Expected a list in depends_on")
 	}
 	if item.Parent != "" && v.Local[item.Parent] == nil && v.Remote[item.Parent].Task == nil {
-		return true
+		issues = append(issues, "Missing parent: "+item.Parent)
 	}
 	for _, k := range item.Depends {
-		if v.Remote[k].Task == nil && v.Local[k] == nil || v.Remote[k].State == "unknown" {
-			return true
+		if v.Remote[k].Task == nil && v.Local[k] == nil {
+			issues = append(issues, "Missing dependency: "+k)
+		} else if v.Remote[k].State == "unknown" {
+			issues = append(issues, "Unknown dependency status: "+k)
 		}
 	}
-	return item.State == "unknown"
+	if item.State == "unknown" {
+		issues = append(issues, "Unknown task status")
+	}
+	item.issues = issues
+	if change, ok := v.Layout[item.Key]; ok {
+		item.Warnings = append(item.Warnings, "run oneplan organize: "+change.To)
+		return true
+	}
+	return len(issues) > 0
 }
 
 func (v View) tree(tasks map[string]module.Task, key string, dependencies bool, opts options) []row {
@@ -295,9 +315,6 @@ func (out report) print(w io.Writer) {
 	}
 	for _, item := range out.Tasks {
 		fmt.Fprint(w, strings.Repeat("  ", item.Depth), item.Key, " ", item.Title)
-		if item.Stage > 0 {
-			fmt.Fprint(w, " [stage ", item.Stage, "]")
-		}
 		if item.Context {
 			fmt.Fprint(w, " [context]")
 		}

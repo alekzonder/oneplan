@@ -54,7 +54,7 @@ type Snapshot struct {
 }
 type Workspace struct {
 	expanded, explicit map[string]bool
-	issues             map[string]string
+	issues, preview    map[string]string
 	pulling            bool
 	root               *os.Root
 	lock               *os.File
