@@ -1,9 +1,15 @@
 package workspace
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/alekzonder/oneplan/internal/planning"
+	"github.com/spf13/cobra"
 )
 
 func sparse(t *testing.T) (*Workspace, *fake) {
@@ -201,5 +207,97 @@ func TestRemoteReopenAppends(t *testing.T) {
 	mustSync(t, w.Push(f, ""))
 	if rank(w.Docs["C"]) != 3 || f.writes != 0 {
 		t.Fatal(w.Docs["C"], f)
+	}
+}
+
+func TestUnsafeSelectionAndScoreCorrection(t *testing.T) {
+	w, f := setup(t)
+	w.Order.Descending = true
+	for k, n := range map[string]int{"A": 90, "B": 90, "C": 85} {
+		f.records[k].Task["importance"] = n
+	}
+	f.records["D"] = Record{Task: Task{"key": "D", "type": "project", "title": "D", "importance": 70}, Selected: true, Version: "1"}
+	mustSync(t, w.Pull(f))
+	warnings := w.orderDiagnostics()
+	if len(warnings) != 1 || warnings[0].Pending || warnings[0].Kind != "duplicate" || len(warnings[0].Keys) != 2 || !strings.Contains(warnings[0].Message, "Duplicate importance 90") {
+		t.Fatal(warnings)
+	}
+	w.Docs["A"].Task["description"] = "allowed"
+	mustSync(t, w.Execute(f, prepare(t, w, f, "A")))
+	mustSync(t, w.Move("C", "first", ""))
+	mustSync(t, w.Pull(f))
+	w.Docs["D"].Task["title"] = "independent"
+	w.Docs["A"].Task["description"] = "later"
+	b := prepare(t, w, f, "C", "D")
+	if w.Execute(f, b) == nil || f.writes != 1 {
+		t.Fatal("sent despite invalid reorder", b, f.writes)
+	}
+	checkOrderPreview(t, w, f, b)
+	mustSync(t, w.Execute(f, prepare(t, w, f, "D")))
+	if f.writes != 2 || rank(w.Docs["C"]) != 1 || w.changes("A")["description"] != "later" {
+		t.Fatal(f.writes, w.Docs["C"], w.changes("A"))
+	}
+	f.records["B"].Task["importance"] = 88
+	mustSync(t, w.Pull(f))
+	b = prepare(t, w, nil, "C")
+	if len(b.Problems) > 0 || !b.Added["A"] || !b.Added["B"] || len(b.Jobs["A"]) != 1 || b.Jobs["C"]["importance"] != 90 || b.Jobs["A"]["importance"] != 88 || b.Jobs["B"]["importance"] != 85 {
+		t.Fatal(b, w.Problems)
+	}
+}
+
+func TestInvalidScoreDetails(t *testing.T) {
+	w, f := setup(t)
+	w.Order.Min, w.Order.Max = -5, 42
+	f.records["B"].Task["importance"] = "oops"
+	f.records["C"].Task["importance"] = 43
+	mustSync(t, w.Pull(f))
+	issues := w.orderDiagnostics()
+	if len(issues) != 3 {
+		t.Fatal(issues)
+	}
+	for i, kind := range []string{"missing", "malformed", "out_of_range"} {
+		d := issues[i]
+		if d.Kind != kind || len(d.Keys) != 1 || d.Keys[0] != []string{"A", "B", "C"}[i] || !strings.Contains(d.Message, []string{"(unset)", "oops", "-5..42"}[i]) {
+			t.Fatal(d)
+		}
+	}
+}
+
+func TestRemoteTieDuringPendingMove(t *testing.T) {
+	w, f := sparse(t)
+	mustSync(t, w.Pull(f))
+	mustSync(t, w.Move("A", "first", ""))
+	f.records["B"].Task["importance"] = 3
+	mustSync(t, w.Pull(f))
+	b := prepare(t, w, f, "A")
+	if len(b.OrderDiagnostics) != 1 || b.OrderDiagnostics[0].Kind != "duplicate" || w.Execute(f, b) == nil || f.writes != 0 {
+		t.Fatal(b)
+	}
+}
+
+func checkOrderPreview(t *testing.T, w *Workspace, f *fake, b Batch) {
+	t.Helper()
+	var out bytes.Buffer
+	cmd := &cobra.Command{Use: "sync"}
+	cmd.SetOut(&out)
+	if w.submit(cmd, f, b, nil, true, false, true) == nil || f.writes != 1 {
+		t.Fatal(out.String())
+	}
+	var result struct {
+		Diagnostics []planning.OrderDiagnostic `json:"order_diagnostics"`
+		Sent        bool
+	}
+	mustSync(t, json.Unmarshal(out.Bytes(), &result))
+	if result.Sent || len(result.Diagnostics) != 1 {
+		t.Fatal(result)
+	}
+	d := result.Diagnostics[0]
+	if !d.Pending || d.Group != "tasks" || len(d.Local) != 3 || d.Local[0].Key != "C" || d.Local[0].Position != 1 || d.Local[0].Value != float64(85) {
+		t.Fatal(d)
+	}
+	out.Reset()
+	w.printBatch(&out, b, w.reportFor(true, &b))
+	if strings.Count(out.String(), "Duplicate importance 90") != 1 || !strings.Contains(out.String(), "No changes sent") {
+		t.Fatal(out.String())
 	}
 }
