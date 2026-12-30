@@ -2,6 +2,15 @@
 title: Yandex Tracker
 ---
 
+## Upgrading from 0.3
+
+Install the CLI and module together. Version 0.4 uses protocol 3 and
+stores primary and secondary projects separately. Older Markdown lists
+such as `projects: [project:10]` do not identify the roles. Keep the old
+workspace intact, initialize a separate directory, configure the API URL
+and run `oneplan pull`. Compare and reapply local edits, drafts and planning
+statuses before switching directories. There is no automatic conversion.
+
 ## Connect a workspace
 
 Get an [OAuth token and organization ID](https://yandex.ru/support/tracker/ru/api/access)
@@ -12,6 +21,10 @@ for an account with access to the queues you plan to use. Set
 ```yaml
 module: yandex-tracker
 params:
+  api_url: ${TRACKER_API_URL}
+  timeout: 20s
+  page_size: 50
+  language: en
   token: ${TRACKER_TOKEN}
   organization: "1234567"
   queue: SHOP
@@ -19,28 +32,39 @@ params:
     - 'Queue: SHOP'
 ```
 
+Set `TRACKER_API_URL` to the full API root, including its version path.
+For the public service use `https://api.tracker.yandex.net/v3`. You can
+also put the URL directly in `params.api_url`. It is required for remote
+operations, including in existing workspaces. Check the destination before
+using a shared workspace because it receives your OAuth token. Use HTTPS.
+HTTP is accepted only on loopback. Redirects are disabled.
+
 Keep the organization ID quoted. For a Yandex Cloud organization,
 add `cloud: true` under `params` to send `X-Cloud-Org-ID`. The default
 header is `X-Org-ID` for Yandex 360. The module uses OAuth with the
-public Tracker v3 API. IAM tokens are unsupported.
+configured Tracker v3-compatible API. IAM tokens are unsupported.
 
 Run `oneplan pull` to check read access without publishing anything.
-Only [queries](https://yandex.ru/support/tracker/ru/user/query-filter)
-select tasks. The optional `queue` supplies the destination for
+The [queries](https://yandex.ru/support/tracker/ru/user/query-filter)
+select roots and all of their descendants. The optional `queue` supplies the destination for
 `oneplan publish` when a draft has no `queue` of its own.
 
 ## What the module reads
 
-The module combines [search results](https://yandex.ru/support/tracker/ru/api/issues/search-issues)
-by key. It checks page counts and fetches 50 tasks per page. Split
-queries returning 10,000 or more tasks into smaller searches. A missing
+The module combines query results
+by key. It checks page counts and uses `page_size` for the number of tasks per page. Split
+queries returning 10,000 or more tasks into smaller queries. A missing
 page, an unstable count or a network failure prevents snapshot replacement.
-Each HTTP request has a 20-second timeout.
+The generated configuration requests 50 tasks per page and sets a
+20-second timeout per request. Omit `page_size` or `language` to use
+server defaults. Supported languages are `en` and `ru`. Without
+`timeout` only the CLI operation deadline applies.
 
 Previously published tasks remain linked after leaving the selection.
-Parents, direct children of selected tasks, projects and blocker chains
-can appear in the snapshot without becoming documents. Project references
-use `project:<id>`. No rank is inferred for a project without `importance`.
+Every available descendant becomes a regular document. Parents, projects
+and blocker chains outside these branches stay in the snapshot as context.
+Following a parent or blocker does not open its other branches.
+Project references use `project:<shortId>`. No rank is inferred for a project without `importance`.
 
 The module matches the assignee against the current account and maps
 [status types](https://yandex.ru/support/tracker/ru/api/admin/get-statuses)
@@ -67,8 +91,29 @@ and 3 while leaving 7 alone. Review the external values in
 | [Edit](https://yandex.ru/support/tracker/ru/api/issues/patch-issue) | Sends approved changes to title, description, type, parent and importance with the server version. Pull again after a version conflict. |
 | Importance | Requires a writable global field with ID `importance`. A missing or read-only field blocks the write. Priority stays separate. |
 | [Dependencies](https://yandex.ru/support/tracker/ru/api/issues/link-issue) | Checks the issue version and link IDs, confirms additions before removals and deletes only known link IDs. Link endpoints have no documented atomic version check. Concurrent changes can still occur between requests. |
-| Status, priority, assignee, projects | Pulled from Tracker. Make changes in Tracker. |
+| Status, priority, assignee | Pulled from Tracker. Make changes in Tracker. |
 | ID, slug, planning status and custom notes | Kept locally. |
+
+## Project membership
+
+Use `oneplan project list <key>` to compare local roles with the snapshot.
+The [v3 edit API](https://yandex.ru/support/tracker/ru/api/issues/patch-issue)
+accepts numeric project `shortId` values. Set the API root to end in
+`/v3` for membership writes. Add a project after publishing the issue.
+Tracker supports one primary and up to 39 secondary projects.
+
+The module reads the issue again before writing. It checks the version,
+primary and full secondary set, sends the requested secondary set and
+only includes the primary if it changed. It reads back both roles to
+confirm the result. An omitted project field blocks edits. Explicit
+`null` indicates no membership.
+
+[Tracker project moves](https://yandex.ru/support/tracker/ru/manager/create-project.html)
+can include children. The API does not guarantee that a primary change
+leaves children alone, so Oneplan blocks that change on any parent,
+even with `--tree`. Secondary changes leave the primary field out.
+
+## Unavailable records
 
 HTTP 403 indicates denied access. HTTP 404 means the requested resource
 could not be found. Neither confirms completion. After an interrupted

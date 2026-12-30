@@ -12,7 +12,7 @@ The CLI runs on demand and works offline between synchronizations.
 ## First workspace
 
 [Install Oneplan](/installation) and run `oneplan init` in a new, empty
-directory. Version 0.3.0 has a new [workspace format](/workspace) with
+directory. Version 0.4.0 has a new [workspace format](/workspace) with
 no migration. Keep existing plans separate.
 
 Open the directory in your editor. Run
@@ -32,7 +32,7 @@ oneplan blocked
 
 Inspect the [plan](/planning), edit the [task files](/workspace) and run
 `oneplan diff`. When you want to exchange changes to published tasks, run
-`oneplan sync`. See [synchronization](/sync) for conflict handling.
+`oneplan sync` in a terminal and confirm the preview. See [synchronization](/sync) for conflict handling.
 
 A draft has no remote key. Publish each draft separately with
 `oneplan publish <id>` when its content and links are ready to share.
@@ -101,8 +101,8 @@ Source: https://alekzonder.github.io/oneplan/installation
 
 ## Before updating
 
-Version 0.3.0 requires a fresh [workspace](/workspace) and a module
-using [protocol 2](/protocol). There is no migration. Keep an older
+Version 0.4.0 requires a fresh [workspace](/workspace) and a module
+using [protocol 3](/protocol). There is no migration. Keep an older
 CLI and its matching module in a separate directory if you need to
 work with older plans.
 
@@ -156,7 +156,26 @@ Omit the name to install every module for your platform in the repository's
 latest stable release. Use `name@version` to select a version. Updates
 use the origins in `installed.json` and target the latest stable release,
 including for previously pinned installs. Reinstall a specific version
-to roll back. The CLI updates separately and accepts `--version <version>`.
+to roll back.
+
+`oneplan self-update` selects one release for the CLI and the modules
+recorded in `installed.json` from `alekzonder/oneplan`. Pass
+`--version <version>` to select a specific release. The target CLI
+checks its modules before replacement. The command also repairs missing,
+outdated or changed managed binaries when the CLI is already current.
+It leaves manually copied modules and modules from other repositories alone.
+Use `oneplan module update` for those installed from other repositories.
+
+Older CLI versions through 0.3.0 only update the CLI. To repair a protocol
+mismatch on 0.3.0, install the matching module explicitly.
+
+```sh
+oneplan module install alekzonder/oneplan yandex-tracker@0.3.0
+```
+
+Check the [Tracker settings](/tracker) before the next pull. Newer modules
+require `params.api_url` in existing workspaces as well.
+
 Set `GITHUB_TOKEN` if module or CLI updates hit the API rate limit.
 
 Modules live in `modules/` beside the resolved executable. To change
@@ -185,13 +204,18 @@ hr53  -    open    ready     1           Restore a backup
 n5uy  -    open    ready     1           Implement refunds
 h6pr  -    open    ready     2           Test refunds
 $ oneplan ready
-hr53 Restore a backup open planning=ready [ready] [1]
-n5uy Implement refunds open planning=ready [ready] [1 1 1]
+hr53  Restore a backup
+n5uy  Implement refunds  ·  Payment refunds / Refund API
 $ oneplan explain h6pr
-h6pr Test refunds open planning=ready [1 1 2] -> n5uy | h6pr waits for n5uy (open)
+h6pr  Test refunds
+  In: Payment refunds / Refund API
+  Position: 1 / 1 / 2
+Not ready
+  - waits for n5uy  Implement refunds [open]
 ```
 
-Your IDs will differ. Use `oneplan ready --limit 3` for the first three
+The queue lists tasks in priority order. A project task includes its parent
+titles, starting at the root. Your IDs will differ. Use `oneplan ready --limit 3` for the first three
 eligible tasks. Zero returns the whole queue. When a snapshot exists,
 the first line shows its timestamp. Refresh it with `oneplan pull`.
 
@@ -201,6 +225,60 @@ information to start. Only open leaves with this assessment and no
 unresolved blockers enter the queue. For published tasks Oneplan also
 requires a verified issue in the selection, free of conflicts and
 unassigned or assigned to you.
+
+## Choose a project queue
+
+By default, `ready`, `blocked`, `graph` and `explain` use local documents,
+including drafts. To plan from confirmed project membership, put these
+defaults at the top level of `oneplan.yaml`, alongside `module` and `params`.
+
+```yaml
+planning:
+  published_only: true
+  project: 42
+```
+
+Each explicit mode replaces both defaults for one command.
+
+| Mode | What it uses |
+| --- | --- |
+| `--all` | Local plan with drafts, across all projects |
+| `--published` | Published tasks in the saved selection, across all projects |
+| `--project 42` or `--project project:42` | Published tasks with 42 as their own primary or secondary project |
+
+A project implies `--published`. You can combine those two flags. Use
+`--all` alone. These options leave `list --all` and `tree --tracker` unchanged.
+
+Run `oneplan pull` first to save a snapshot. Published planning works
+offline. It uses local IDs and planning assessments, then reads status,
+assignment, links, membership and importance from the last complete
+snapshot. A local move or dependency edit takes effect in this view once
+confirmed. Each candidate needs a document and a matching issue selected
+by a query or reached as a descendant. If a task leaves that selection,
+its document remains available. Use `explain` to see why it dropped out.
+
+In this example, Test refunds belongs to project 10 and also to project
+42. Its position stays the same when you filter by the second project.
+
+```console
+$ oneplan ready --project 42 --limit 5
+Snapshot: 2026-12-30T12:00:00Z
+bhr2 (SHOP-123)  Test refunds  ·  Payments
+$ oneplan explain SHOP-123 --project 57
+Snapshot: 2026-12-30T12:00:00Z
+bhr2 (SHOP-123)  Test refunds
+  In: Payments
+  Position: 1 / 1
+Not ready
+  - outside project 57
+```
+
+A parent’s membership alone never qualifies a task. Children and
+inherited blockers still count outside the project. `graph` keeps
+dependencies outside the filter as context. `blocked` lists exclusions
+within the filter. If a parent, blocker or child is unavailable, use
+`check` or `explain` to see the key, relationship and reason. A saved
+document alone cannot prove a missing blocker finished.
 
 ## Track work locally
 
@@ -213,8 +291,8 @@ $ oneplan list --completed
 ID    KEY  STATUS  PLANNING  IMPORTANCE  TITLE
 n5uy  -    done    ready     1           Implement refunds
 $ oneplan ready
-hr53 Restore a backup open planning=ready [ready] [1]
-h6pr Test refunds open planning=ready [ready] [1 1 1] -> n5uy
+hr53  Restore a backup
+h6pr  Test refunds  ·  Payment refunds / Refund API
 ```
 
 Use `oneplan cancel <id>` to mark work `cancelled`. A cancelled dependency
@@ -234,35 +312,44 @@ before writing if it would need to change a published child.
 Use `oneplan dep add <task> <blocker>` to make the first task wait for
 the second. A child inherits its ancestors’ dependencies. An open parent
 alone does not block the child. If a parent depends on a story, the
-story itself must finish before the dependency clears. Local additions
+story itself must finish before the dependency clears. In local mode, additions
 take effect immediately. Removing a published dependency locally leaves
 it in force until the snapshot confirms removal.
 
-Use `oneplan blocked` to see exclusions or `oneplan explain <id>` to inspect
+The `blocked` view lists open leaves with their blockers first, then groups
+parent tasks and other execution states separately. Use `oneplan explain <id>` to inspect
 one decision. A published task accepts either its ID or its external key.
 The graph retains archived dependencies so you can trace the sequence.
 
 ## Read the order
 
 Oneplan compares local positions from root to leaf, smallest first.
-A path of `[1 3]` precedes `[2 1]`. Equal paths use the permanent ID.
-Positions above 99 follow the same rule. A single project can supply
-the first rank. Multiple project memberships or missing importance
-produce a warning and an undefined path. Known paths come first.
+A position of `1 / 3` precedes `2 / 1`. Equal paths use the permanent ID.
+Positions above 99 follow the same rule. The root task’s primary project, when present,
+supplies the first position for the whole branch. Secondary memberships
+never add positions.
+
+Published planning converts external importance to sibling positions
+before applying the project filter. For Tracker, 90, 20 and 0 become
+1, 2 and 3. Ties use the local ID or the external key for context without
+a document. Missing importance produces a warning and sorts after known
+values. Local planning uses document positions and converts external
+values only for steps without a document. Reading the queue never writes
+a new order.
 
 ## Inspect the plan
 
 | Command | Result |
 | --- | --- |
-| `oneplan overview` | Counts by local planning status |
+| `oneplan overview` | Number available to start, total and counts by planning status |
 | `oneplan list` | Active tasks including drafts |
-| `oneplan show h6pr` | Draft fields and description |
+| `oneplan show h6pr` | Task fields, named links and Markdown description |
 | `oneplan tree` | Hierarchy with local changes |
 | `oneplan tree TASK-7 --depth 1` | Selected root and its immediate children. Depth zero shows just the root |
 | `oneplan tree --tracker` | Saved hierarchy including context records |
 | `oneplan graph` | Tasks and their effective dependencies |
 | `oneplan graph TASK-7` | Selected subtree and its blockers, including dependencies outside the branch |
-| `oneplan dep list TASK-7` | Direct and inherited dependencies |
+| `oneplan dep list TASK-7` | Direct and inherited dependencies. Without an argument, skips tasks without links |
 | `oneplan dep tree TASK-7` | Dependency chains |
 | `oneplan dep tree TASK-7 --reverse` | Tasks waiting on this blocker, including inherited and indirect dependencies |
 | `oneplan dep cycles` | Cycles through parent and dependency links |
@@ -271,6 +358,41 @@ produce a warning and an undefined path. Known paths come first.
 ## Identify parallel branches
 
 Graph stages start at 1 for tasks without dependencies. Each later stage comes after the last stage of its blockers. Tasks sharing a stage have no dependency on one another and can potentially run in parallel. The graph includes closed dependencies to show the full sequence. Use `ready` to check which tasks can start now. Missing dependencies and dependency cycles leave the affected tasks without a stage.
+
+Each stage appears once. A task marked `ready` can start now. A line
+marked `requires` names a dependency and shows its current status.
+
+```console
+$ oneplan graph
+Stage 1
+  ready         3iae  Build API
+
+Stage 2
+  blocked       zywj  Test API
+      ↳ requires 3iae  Build API [ready]
+```
+
+## Check manual edits
+
+After changing the position of Test API to 1 in YAML, check the proposed
+renames. Files in the same directory show their names. Moves between
+directories show both paths. A normal dependency does not trigger a warning.
+
+```console
+$ oneplan check
+3iae  Build API
+  Rename 0001-build-api-3iae.md → 0002-build-api-3iae.md
+
+zywj  Test API
+  Rename 0002-test-api-zywj.md → 0001-test-api-zywj.md
+
+Preview: oneplan organize --dry-run
+Apply:   oneplan organize
+```
+
+The check exits with a nonzero status while issues remain. Run
+`oneplan organize` to apply the layout and `oneplan check` to verify it.
+Use `--json` for structured results including full target paths.
 
 ## Use JSON with a planner
 
@@ -282,7 +404,17 @@ oneplan explain TASK-7 --json
 ```
 
 Read `id` from `create --json` or from each task in `list --json`.
-A draft’s JSON `key` is its short ID until publication.
+In 0.4.0, a draft’s JSON `key` is `null`. Earlier versions repeated its
+short ID there. Context without a document has `id: null`. Graph links
+use the key when available and the local ID otherwise. `projects` lists
+direct roles. `ancestor_projects` lists distinct project numbers from
+parents, even when a number also appears in the task’s own roles.
+
+```console
+$ oneplan ready --project 42 --json
+{"snapshot":"2026-12-30T12:00:00Z","tasks":[{"title":"Test refunds","state":"open","planning_status":"ready","ready":true,"path":[1,1],"projects":{"primary":10,"secondary":[42]},"ancestor_projects":[],"id":"bhr2","key":"SHOP-123"}]}
+```
+
 [Publish](/sync) a chosen draft explicitly with `oneplan publish <id>`.
 `oneplan sync` leaves unpublished drafts local.
 
@@ -304,7 +436,7 @@ Run this from the checkout to inspect the bundled provider without a token.
 $ go run ./cmd/oneplan-yandex-tracker describe | jq '{name, protocol, capabilities, order}'
 {
   "name": "yandex-tracker",
-  "protocol": 2,
+  "protocol": 3,
   "capabilities": [
     "pull",
     "get",
@@ -333,7 +465,7 @@ of field names to synchronization rules.
 
 ## Declare ordering support
 
-Protocol 2 separates the remote `importance` value from the local
+Protocol 3 separates the remote `importance` value from the local
 document position. Return the actual remote value in each record.
 Declare the inclusive integer range in `order.min` and `order.max`.
 Set `descending` when larger numbers come first. Set `independent`
@@ -361,15 +493,28 @@ Each request includes expanded `params`. Treat the full `task` as context.
 Reject unsupported changes. Use `version` as an opaque string and `links`
 to identify existing relationships. Return an error if a precondition fails.
 
+## Report project roles
+
+Protocol 3 replaces flat project lists. Use `module.ProjectRoles` to build
+`task.projects` with a positive numeric `primary` or null and a `secondary`
+array of project numbers. Omit the field for unknown membership. For a
+known empty set, use null and an empty array. Include direct memberships
+only. Return each project record under its `project:<number>` key.
+
+Declare `projects` bidirectional only if the module can check and apply
+edits safely. Compare `before.projects` with current membership before
+applying `changes.projects`. Reject unsupported edits during `validate`
+and check again during `push`. Verify the result before reporting success.
+
 ## Preserve snapshot integrity
 
 Each entry in `records` contains a `task` whose `key` matches the map key.
 For a regular task, include a nonempty `version` and `task.title`, a string
 `task.description` and an array for `task.depends_on` when present.
-Set `selected` for direct query matches, `mine` for tasks assigned to
-the current user and `state` for the normalized execution state. Include
-`children` for hierarchy checks and distinguish context records from
-selected tasks. Use `open`, `in_progress`, `closed`, `cancelled` or
+Set `selected` for direct query matches. Visit all children recursively and
+set `descendant` for those reached below a match unless they match directly.
+Leave both flags false on context records. Supply `children` for tree checks
+and set `mine` for tasks assigned to the current user. Use `open`, `in_progress`, `closed`, `cancelled` or
 `unknown` for `state`. Only `closed` confirms successful completion.
 Keep the raw provider status in `task.status`. Supply the UTC completion
 time in `completed_at` as RFC 3339 when available. Supply an empty object for a complete empty selection.
@@ -394,6 +539,11 @@ oneplan list
 oneplan diff
 ```
 
+Use `status` for a summary of changed fields, pending publications and
+local drafts. Use `diff` to compare each changed field with its base.
+Conflicts show the base, local and remote values. Drafts appear as a
+count in the diff because they require explicit publication.
+
 Set [the queue and credentials](/tracker) before publication. Set `EDITOR`
 to an executable to use `oneplan edit <id>`, or edit documents in place
 and run `oneplan organize`. Publish parents and required local dependencies
@@ -402,11 +552,71 @@ Publication adds a key and preserves the ID. Oneplan translates references
 to external keys before sending links. Unpublished targets block the write.
 The ID, slug and planning status stay local.
 
-Use `pull` to read remote changes. Use `push` to send edits to existing
-tasks. **Running sync automatically writes to the remote system.** It
-pulls and then pushes independent changes. For a review step, run
-`pull`, inspect `diff`, then use `push`. The diff uses the last available
-snapshot. A task that leaves a query remains linked while accessible.
+Use `pull` to refresh the snapshot. A task that leaves a query stays
+linked while accessible. `diff` uses the last available snapshot.
+
+## Choose what to send
+
+```sh
+oneplan diff SHOP-42 SHOP-43
+oneplan push SHOP-42 SHOP-43
+oneplan sync --tree SHOP-42
+```
+
+A list selects exactly those IDs or keys. Without arguments the scope is
+the whole workspace. A tree includes the root and descendants in either
+the local tree or the last snapshot. Moving a task makes it visible from
+both branches. The scope limits writes. A sync still refreshes the whole
+snapshot first.
+
+- `push` sends the current changes immediately. It needs no previous diff.
+- `sync` pulls and previews changes. In a terminal it asks
+  `Push changes? [y/N]`. Enter, EOF and a negative reply leave the
+  preview unsent. Redirecting input or output or using `--json` disables the prompt.
+- `sync --yes` or `sync -y` authorizes sending after the pull even in scripts.
+  A second invocation recalculates the changes. No preview is stored.
+- If the selection or data changes during confirmation, review the new
+  preview before trying again. Always check the exit code.
+- A tree with inaccessible descendants stops the operation. Only
+  `--skip-unavailable` permits skipping those branches, which are listed
+  in the output. This also applies to project commands. `--yes` alone
+  never permits a skip.
+
+When moving a dependency between tasks, select both ends of the transfer.
+If SHOP-42 drops a blocker that SHOP-43 needs to add, `push SHOP-42`
+stops before writing. Select both to confirm the new link first.
+
+For a reorder the preview identifies extra siblings and sends only their
+necessary importance updates. Independent moves stay pending. An ambiguous
+partial reorder requires selecting the affected tasks together.
+
+## Edit project membership
+
+```sh
+oneplan project list SHOP-42
+oneplan project add SHOP-42 20 --tree
+oneplan project primary SHOP-42 20
+oneplan project remove SHOP-42 20 --new-primary 10
+oneplan diff --tree SHOP-42
+```
+
+These edits change local documents. Use `push` or confirm a sync to share
+them. The first membership becomes primary. Further additions become
+secondary. Promoting a project keeps the previous primary as secondary.
+Removing the primary requires an explicit replacement. Repeating an
+addition preserves the set. Drafts are skipped. The published queue uses
+confirmed roles until the server accepts the edit.
+
+The local YAML below describes direct membership in two projects.
+
+```yaml
+projects:
+  primary: 10
+  secondary: [20]
+```
+
+Review [Tracker limitations](/tracker) before changing a primary project
+on a parent task. A module can reject an unsafe operation.
 
 ## Merge fields and links
 
@@ -490,13 +700,22 @@ Run `oneplan status --json`, `oneplan ready --json` and
 `oneplan explain SHOP-42 --json` for structured output. Check exit status
 and snapshot time before assigning work. A nonzero exit can mean some
 tasks succeeded while others need review. A planning agent should run
-`pull` for read-only refresh and reserve `publish` and `sync` for
+`pull` for read-only refresh and reserve `publish`, `push` and `sync --yes` for
 authorized writes.
 
 ---
 
 # Yandex Tracker
 Source: https://alekzonder.github.io/oneplan/tracker
+
+## Upgrading from 0.3
+
+Install the CLI and module together. Version 0.4 uses protocol 3 and
+stores primary and secondary projects separately. Older Markdown lists
+such as `projects: [project:10]` do not identify the roles. Keep the old
+workspace intact, initialize a separate directory, configure the API URL
+and run `oneplan pull`. Compare and reapply local edits, drafts and planning
+statuses before switching directories. There is no automatic conversion.
 
 ## Connect a workspace
 
@@ -508,6 +727,10 @@ for an account with access to the queues you plan to use. Set
 ```yaml
 module: yandex-tracker
 params:
+  api_url: ${TRACKER_API_URL}
+  timeout: 20s
+  page_size: 50
+  language: en
   token: ${TRACKER_TOKEN}
   organization: "1234567"
   queue: SHOP
@@ -515,28 +738,39 @@ params:
     - 'Queue: SHOP'
 ```
 
+Set `TRACKER_API_URL` to the full API root, including its version path.
+For the public service use `https://api.tracker.yandex.net/v3`. You can
+also put the URL directly in `params.api_url`. It is required for remote
+operations, including in existing workspaces. Check the destination before
+using a shared workspace because it receives your OAuth token. Use HTTPS.
+HTTP is accepted only on loopback. Redirects are disabled.
+
 Keep the organization ID quoted. For a Yandex Cloud organization,
 add `cloud: true` under `params` to send `X-Cloud-Org-ID`. The default
 header is `X-Org-ID` for Yandex 360. The module uses OAuth with the
-public Tracker v3 API. IAM tokens are unsupported.
+configured Tracker v3-compatible API. IAM tokens are unsupported.
 
 Run `oneplan pull` to check read access without publishing anything.
-Only [queries](https://yandex.ru/support/tracker/ru/user/query-filter)
-select tasks. The optional `queue` supplies the destination for
+The [queries](https://yandex.ru/support/tracker/ru/user/query-filter)
+select roots and all of their descendants. The optional `queue` supplies the destination for
 `oneplan publish` when a draft has no `queue` of its own.
 
 ## What the module reads
 
-The module combines [search results](https://yandex.ru/support/tracker/ru/api/issues/search-issues)
-by key. It checks page counts and fetches 50 tasks per page. Split
-queries returning 10,000 or more tasks into smaller searches. A missing
+The module combines query results
+by key. It checks page counts and uses `page_size` for the number of tasks per page. Split
+queries returning 10,000 or more tasks into smaller queries. A missing
 page, an unstable count or a network failure prevents snapshot replacement.
-Each HTTP request has a 20-second timeout.
+The generated configuration requests 50 tasks per page and sets a
+20-second timeout per request. Omit `page_size` or `language` to use
+server defaults. Supported languages are `en` and `ru`. Without
+`timeout` only the CLI operation deadline applies.
 
 Previously published tasks remain linked after leaving the selection.
-Parents, direct children of selected tasks, projects and blocker chains
-can appear in the snapshot without becoming documents. Project references
-use `project:<id>`. No rank is inferred for a project without `importance`.
+Every available descendant becomes a regular document. Parents, projects
+and blocker chains outside these branches stay in the snapshot as context.
+Following a parent or blocker does not open its other branches.
+Project references use `project:<shortId>`. No rank is inferred for a project without `importance`.
 
 The module matches the assignee against the current account and maps
 [status types](https://yandex.ru/support/tracker/ru/api/admin/get-statuses)
@@ -563,8 +797,29 @@ and 3 while leaving 7 alone. Review the external values in
 | [Edit](https://yandex.ru/support/tracker/ru/api/issues/patch-issue) | Sends approved changes to title, description, type, parent and importance with the server version. Pull again after a version conflict. |
 | Importance | Requires a writable global field with ID `importance`. A missing or read-only field blocks the write. Priority stays separate. |
 | [Dependencies](https://yandex.ru/support/tracker/ru/api/issues/link-issue) | Checks the issue version and link IDs, confirms additions before removals and deletes only known link IDs. Link endpoints have no documented atomic version check. Concurrent changes can still occur between requests. |
-| Status, priority, assignee, projects | Pulled from Tracker. Make changes in Tracker. |
+| Status, priority, assignee | Pulled from Tracker. Make changes in Tracker. |
 | ID, slug, planning status and custom notes | Kept locally. |
+
+## Project membership
+
+Use `oneplan project list <key>` to compare local roles with the snapshot.
+The [v3 edit API](https://yandex.ru/support/tracker/ru/api/issues/patch-issue)
+accepts numeric project `shortId` values. Set the API root to end in
+`/v3` for membership writes. Add a project after publishing the issue.
+Tracker supports one primary and up to 39 secondary projects.
+
+The module reads the issue again before writing. It checks the version,
+primary and full secondary set, sends the requested secondary set and
+only includes the primary if it changed. It reads back both roles to
+confirm the result. An omitted project field blocks edits. Explicit
+`null` indicates no membership.
+
+[Tracker project moves](https://yandex.ru/support/tracker/ru/manager/create-project.html)
+can include children. The API does not guarantee that a primary change
+leaves children alone, so Oneplan blocks that change on any parent,
+even with `--tree`. Secondary changes leave the primary field out.
+
+## Unavailable records
 
 HTTP 403 indicates denied access. HTTP 404 means the requested resource
 could not be found. Neither confirms completion. After an interrupted
@@ -582,7 +837,7 @@ Source: https://alekzonder.github.io/oneplan/workspace
 
 ## Start a plan
 
-Run `oneplan init` in a new empty directory. Version 0.3.0 has no
+Run `oneplan init` in a new empty directory. Version 0.4.0 has no
 migration from older plans. Leave those workspaces in place. Commands
 search upward for the nearest regular `oneplan.yaml`, so you can work
 from any task directory. Repeating initialization preserves your settings.
@@ -592,6 +847,7 @@ from any task directory. Repeating initialization preserves your settings.
 | `oneplan.yaml` | One module name and its parameters, including selection queries |
 | `projects/` | Project directories and their descendants |
 | `tasks/` | Standalone tasks and their descendants |
+| `unresolved/` | Active branches under unavailable parent keys |
 | `ideas/` | Free-form notes outside the task list |
 | `completed/` | Finished and cancelled work by year |
 | `.oneplan/state/` | Agreed values, file bindings, pending publication and reordering |
@@ -660,6 +916,12 @@ Use `parent` for hierarchy and `depends_on` for blockers. Each link
 accepts an ID or a key. Changing a filename alone cannot change a parent.
 A parent known only to the snapshot can leave a branch under `tasks/`
 with a warning until its document is available.
+
+If Tracker explicitly returns 403 or 404 for a parent, Oneplan keeps
+the link and places active children under `unresolved/<key>/`. The branch
+returns when access is restored. An inaccessible blocker leaves the path
+unchanged. Both block dependent work. Inspect `oneplan check` or
+`oneplan explain <id>`. An unknown local ID remains a validation error.
 
 Use `--slug` on create or update to give the path a short English name.
 Otherwise Oneplan derives it from the title, using hyphens and

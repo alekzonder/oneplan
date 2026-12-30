@@ -11,6 +11,11 @@ oneplan list
 oneplan diff
 ```
 
+Use `status` for a summary of changed fields, pending publications and
+local drafts. Use `diff` to compare each changed field with its base.
+Conflicts show the base, local and remote values. Drafts appear as a
+count in the diff because they require explicit publication.
+
 Set [the queue and credentials](/tracker) before publication. Set `EDITOR`
 to an executable to use `oneplan edit <id>`, or edit documents in place
 and run `oneplan organize`. Publish parents and required local dependencies
@@ -19,11 +24,71 @@ Publication adds a key and preserves the ID. Oneplan translates references
 to external keys before sending links. Unpublished targets block the write.
 The ID, slug and planning status stay local.
 
-Use `pull` to read remote changes. Use `push` to send edits to existing
-tasks. **Running sync automatically writes to the remote system.** It
-pulls and then pushes independent changes. For a review step, run
-`pull`, inspect `diff`, then use `push`. The diff uses the last available
-snapshot. A task that leaves a query remains linked while accessible.
+Use `pull` to refresh the snapshot. A task that leaves a query stays
+linked while accessible. `diff` uses the last available snapshot.
+
+## Choose what to send
+
+```sh
+oneplan diff SHOP-42 SHOP-43
+oneplan push SHOP-42 SHOP-43
+oneplan sync --tree SHOP-42
+```
+
+A list selects exactly those IDs or keys. Without arguments the scope is
+the whole workspace. A tree includes the root and descendants in either
+the local tree or the last snapshot. Moving a task makes it visible from
+both branches. The scope limits writes. A sync still refreshes the whole
+snapshot first.
+
+- `push` sends the current changes immediately. It needs no previous diff.
+- `sync` pulls and previews changes. In a terminal it asks
+  `Push changes? [y/N]`. Enter, EOF and a negative reply leave the
+  preview unsent. Redirecting input or output or using `--json` disables the prompt.
+- `sync --yes` or `sync -y` authorizes sending after the pull even in scripts.
+  A second invocation recalculates the changes. No preview is stored.
+- If the selection or data changes during confirmation, review the new
+  preview before trying again. Always check the exit code.
+- A tree with inaccessible descendants stops the operation. Only
+  `--skip-unavailable` permits skipping those branches, which are listed
+  in the output. This also applies to project commands. `--yes` alone
+  never permits a skip.
+
+When moving a dependency between tasks, select both ends of the transfer.
+If SHOP-42 drops a blocker that SHOP-43 needs to add, `push SHOP-42`
+stops before writing. Select both to confirm the new link first.
+
+For a reorder the preview identifies extra siblings and sends only their
+necessary importance updates. Independent moves stay pending. An ambiguous
+partial reorder requires selecting the affected tasks together.
+
+## Edit project membership
+
+```sh
+oneplan project list SHOP-42
+oneplan project add SHOP-42 20 --tree
+oneplan project primary SHOP-42 20
+oneplan project remove SHOP-42 20 --new-primary 10
+oneplan diff --tree SHOP-42
+```
+
+These edits change local documents. Use `push` or confirm a sync to share
+them. The first membership becomes primary. Further additions become
+secondary. Promoting a project keeps the previous primary as secondary.
+Removing the primary requires an explicit replacement. Repeating an
+addition preserves the set. Drafts are skipped. The published queue uses
+confirmed roles until the server accepts the edit.
+
+The local YAML below describes direct membership in two projects.
+
+```yaml
+projects:
+  primary: 10
+  secondary: [20]
+```
+
+Review [Tracker limitations](/tracker) before changing a primary project
+on a parent task. A module can reject an unsafe operation.
 
 ## Merge fields and links
 
@@ -107,5 +172,5 @@ Run `oneplan status --json`, `oneplan ready --json` and
 `oneplan explain SHOP-42 --json` for structured output. Check exit status
 and snapshot time before assigning work. A nonzero exit can mean some
 tasks succeeded while others need review. A planning agent should run
-`pull` for read-only refresh and reserve `publish` and `sync` for
+`pull` for read-only refresh and reserve `publish`, `push` and `sync --yes` for
 authorized writes.

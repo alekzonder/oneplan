@@ -17,13 +17,18 @@ hr53  -    open    ready     1           Restore a backup
 n5uy  -    open    ready     1           Implement refunds
 h6pr  -    open    ready     2           Test refunds
 $ oneplan ready
-hr53 Restore a backup open planning=ready [ready] [1]
-n5uy Implement refunds open planning=ready [ready] [1 1 1]
+hr53  Restore a backup
+n5uy  Implement refunds  ·  Payment refunds / Refund API
 $ oneplan explain h6pr
-h6pr Test refunds open planning=ready [1 1 2] -> n5uy | h6pr waits for n5uy (open)
+h6pr  Test refunds
+  In: Payment refunds / Refund API
+  Position: 1 / 1 / 2
+Not ready
+  - waits for n5uy  Implement refunds [open]
 ```
 
-Your IDs will differ. Use `oneplan ready --limit 3` for the first three
+The queue lists tasks in priority order. A project task includes its parent
+titles, starting at the root. Your IDs will differ. Use `oneplan ready --limit 3` for the first three
 eligible tasks. Zero returns the whole queue. When a snapshot exists,
 the first line shows its timestamp. Refresh it with `oneplan pull`.
 
@@ -33,6 +38,60 @@ information to start. Only open leaves with this assessment and no
 unresolved blockers enter the queue. For published tasks Oneplan also
 requires a verified issue in the selection, free of conflicts and
 unassigned or assigned to you.
+
+## Choose a project queue
+
+By default, `ready`, `blocked`, `graph` and `explain` use local documents,
+including drafts. To plan from confirmed project membership, put these
+defaults at the top level of `oneplan.yaml`, alongside `module` and `params`.
+
+```yaml
+planning:
+  published_only: true
+  project: 42
+```
+
+Each explicit mode replaces both defaults for one command.
+
+| Mode | What it uses |
+| --- | --- |
+| `--all` | Local plan with drafts, across all projects |
+| `--published` | Published tasks in the saved selection, across all projects |
+| `--project 42` or `--project project:42` | Published tasks with 42 as their own primary or secondary project |
+
+A project implies `--published`. You can combine those two flags. Use
+`--all` alone. These options leave `list --all` and `tree --tracker` unchanged.
+
+Run `oneplan pull` first to save a snapshot. Published planning works
+offline. It uses local IDs and planning assessments, then reads status,
+assignment, links, membership and importance from the last complete
+snapshot. A local move or dependency edit takes effect in this view once
+confirmed. Each candidate needs a document and a matching issue selected
+by a query or reached as a descendant. If a task leaves that selection,
+its document remains available. Use `explain` to see why it dropped out.
+
+In this example, Test refunds belongs to project 10 and also to project
+42. Its position stays the same when you filter by the second project.
+
+```console
+$ oneplan ready --project 42 --limit 5
+Snapshot: 2026-12-30T12:00:00Z
+bhr2 (SHOP-123)  Test refunds  ·  Payments
+$ oneplan explain SHOP-123 --project 57
+Snapshot: 2026-12-30T12:00:00Z
+bhr2 (SHOP-123)  Test refunds
+  In: Payments
+  Position: 1 / 1
+Not ready
+  - outside project 57
+```
+
+A parent’s membership alone never qualifies a task. Children and
+inherited blockers still count outside the project. `graph` keeps
+dependencies outside the filter as context. `blocked` lists exclusions
+within the filter. If a parent, blocker or child is unavailable, use
+`check` or `explain` to see the key, relationship and reason. A saved
+document alone cannot prove a missing blocker finished.
 
 ## Track work locally
 
@@ -45,8 +104,8 @@ $ oneplan list --completed
 ID    KEY  STATUS  PLANNING  IMPORTANCE  TITLE
 n5uy  -    done    ready     1           Implement refunds
 $ oneplan ready
-hr53 Restore a backup open planning=ready [ready] [1]
-h6pr Test refunds open planning=ready [ready] [1 1 1] -> n5uy
+hr53  Restore a backup
+h6pr  Test refunds  ·  Payment refunds / Refund API
 ```
 
 Use `oneplan cancel <id>` to mark work `cancelled`. A cancelled dependency
@@ -66,35 +125,44 @@ before writing if it would need to change a published child.
 Use `oneplan dep add <task> <blocker>` to make the first task wait for
 the second. A child inherits its ancestors’ dependencies. An open parent
 alone does not block the child. If a parent depends on a story, the
-story itself must finish before the dependency clears. Local additions
+story itself must finish before the dependency clears. In local mode, additions
 take effect immediately. Removing a published dependency locally leaves
 it in force until the snapshot confirms removal.
 
-Use `oneplan blocked` to see exclusions or `oneplan explain <id>` to inspect
+The `blocked` view lists open leaves with their blockers first, then groups
+parent tasks and other execution states separately. Use `oneplan explain <id>` to inspect
 one decision. A published task accepts either its ID or its external key.
 The graph retains archived dependencies so you can trace the sequence.
 
 ## Read the order
 
 Oneplan compares local positions from root to leaf, smallest first.
-A path of `[1 3]` precedes `[2 1]`. Equal paths use the permanent ID.
-Positions above 99 follow the same rule. A single project can supply
-the first rank. Multiple project memberships or missing importance
-produce a warning and an undefined path. Known paths come first.
+A position of `1 / 3` precedes `2 / 1`. Equal paths use the permanent ID.
+Positions above 99 follow the same rule. The root task’s primary project, when present,
+supplies the first position for the whole branch. Secondary memberships
+never add positions.
+
+Published planning converts external importance to sibling positions
+before applying the project filter. For Tracker, 90, 20 and 0 become
+1, 2 and 3. Ties use the local ID or the external key for context without
+a document. Missing importance produces a warning and sorts after known
+values. Local planning uses document positions and converts external
+values only for steps without a document. Reading the queue never writes
+a new order.
 
 ## Inspect the plan
 
 | Command | Result |
 | --- | --- |
-| `oneplan overview` | Counts by local planning status |
+| `oneplan overview` | Number available to start, total and counts by planning status |
 | `oneplan list` | Active tasks including drafts |
-| `oneplan show h6pr` | Draft fields and description |
+| `oneplan show h6pr` | Task fields, named links and Markdown description |
 | `oneplan tree` | Hierarchy with local changes |
 | `oneplan tree TASK-7 --depth 1` | Selected root and its immediate children. Depth zero shows just the root |
 | `oneplan tree --tracker` | Saved hierarchy including context records |
 | `oneplan graph` | Tasks and their effective dependencies |
 | `oneplan graph TASK-7` | Selected subtree and its blockers, including dependencies outside the branch |
-| `oneplan dep list TASK-7` | Direct and inherited dependencies |
+| `oneplan dep list TASK-7` | Direct and inherited dependencies. Without an argument, skips tasks without links |
 | `oneplan dep tree TASK-7` | Dependency chains |
 | `oneplan dep tree TASK-7 --reverse` | Tasks waiting on this blocker, including inherited and indirect dependencies |
 | `oneplan dep cycles` | Cycles through parent and dependency links |
@@ -103,6 +171,41 @@ produce a warning and an undefined path. Known paths come first.
 ## Identify parallel branches
 
 Graph stages start at 1 for tasks without dependencies. Each later stage comes after the last stage of its blockers. Tasks sharing a stage have no dependency on one another and can potentially run in parallel. The graph includes closed dependencies to show the full sequence. Use `ready` to check which tasks can start now. Missing dependencies and dependency cycles leave the affected tasks without a stage.
+
+Each stage appears once. A task marked `ready` can start now. A line
+marked `requires` names a dependency and shows its current status.
+
+```console
+$ oneplan graph
+Stage 1
+  ready         3iae  Build API
+
+Stage 2
+  blocked       zywj  Test API
+      ↳ requires 3iae  Build API [ready]
+```
+
+## Check manual edits
+
+After changing the position of Test API to 1 in YAML, check the proposed
+renames. Files in the same directory show their names. Moves between
+directories show both paths. A normal dependency does not trigger a warning.
+
+```console
+$ oneplan check
+3iae  Build API
+  Rename 0001-build-api-3iae.md → 0002-build-api-3iae.md
+
+zywj  Test API
+  Rename 0002-test-api-zywj.md → 0001-test-api-zywj.md
+
+Preview: oneplan organize --dry-run
+Apply:   oneplan organize
+```
+
+The check exits with a nonzero status while issues remain. Run
+`oneplan organize` to apply the layout and `oneplan check` to verify it.
+Use `--json` for structured results including full target paths.
 
 ## Use JSON with a planner
 
@@ -114,6 +217,16 @@ oneplan explain TASK-7 --json
 ```
 
 Read `id` from `create --json` or from each task in `list --json`.
-A draft’s JSON `key` is its short ID until publication.
+In 0.4.0, a draft’s JSON `key` is `null`. Earlier versions repeated its
+short ID there. Context without a document has `id: null`. Graph links
+use the key when available and the local ID otherwise. `projects` lists
+direct roles. `ancestor_projects` lists distinct project numbers from
+parents, even when a number also appears in the task’s own roles.
+
+```console
+$ oneplan ready --project 42 --json
+{"snapshot":"2026-12-30T12:00:00Z","tasks":[{"title":"Test refunds","state":"open","planning_status":"ready","ready":true,"path":[1,1],"projects":{"primary":10,"secondary":[42]},"ancestor_projects":[],"id":"bhr2","key":"SHOP-123"}]}
+```
+
 [Publish](/sync) a chosen draft explicitly with `oneplan publish <id>`.
 `oneplan sync` leaves unpublished drafts local.
