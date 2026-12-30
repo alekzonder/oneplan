@@ -354,3 +354,18 @@ func TestCheckAliasAndLayout(t *testing.T) {
 	v.Local["SHOP-1"]["depends_on"] = []string{"gate"}
 	expectReady(t, v)
 }
+
+func TestArchivedAfterClone(t *testing.T) {
+	v := snapshot()
+	v.add("SHOP-1", "", 1)
+	delete(v.Remote, "SHOP-1")
+	v.Local["SHOP-1"]["completed_at"] = "2026-12-30T00:00:00Z"
+	v.Local["wait"] = module.Task{"id": "wait", "status": "open", "planning_status": "ready", "importance": 1, "depends_on": []string{"SHOP-1"}}
+	if got := run(t, v, "list", "--completed").Tasks; len(got) != 1 || got[0].State != "unknown" {
+		t.Fatal(got)
+	}
+	if got := run(t, v, "list").Tasks; len(got) != 1 || got[0].ID != "wait" {
+		t.Fatal(got)
+	}
+	expectReady(t, v)
+}

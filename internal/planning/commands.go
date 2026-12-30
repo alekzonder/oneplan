@@ -146,7 +146,7 @@ func (v View) query(name, key string, opts options) (report, error) {
 		item := v.assess(k, parents)
 		switch name {
 		case "list":
-			if !opts.all && completed(item.State) != opts.completed {
+			if !opts.all && v.archived(item) != opts.completed {
 				continue
 			}
 		case "show":
@@ -169,6 +169,14 @@ func (v View) query(name, key string, opts options) (report, error) {
 		}
 	}
 	return out, nil
+}
+
+func (v View) archived(item row) bool {
+	// A clone has completion timestamps before it has a verified snapshot.
+	if item.State == "unknown" && !v.draft(item.Key) {
+		return v.Local[item.Key]["completed_at"] != nil
+	}
+	return completed(item.State)
 }
 
 func (v View) needsReview(item row) bool {
