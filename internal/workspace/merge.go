@@ -111,7 +111,7 @@ func (w *Workspace) importOne(k string, r Record) error {
 	if w.ids[k] != nil || d != nil && text(d.Task["key"]) != k {
 		return fmt.Errorf("key %s matches a local id", k)
 	}
-	if d == nil && e == nil && (!r.Selected || w.awaiting(k)) {
+	if d == nil && e == nil && (!r.Selected && !r.Descendant || w.awaiting(k)) {
 		return nil
 	}
 	if !validReference(k) {
@@ -172,7 +172,8 @@ func (w *Workspace) knownKeys() map[string]bool {
 	}
 	return known
 }
-func (w *Workspace) Pull(c Caller) error {
+func (w *Workspace) Pull(c Caller) error { return w.pull(c, false) }
+func (w *Workspace) pull(c Caller, dry bool) error {
 	known := w.knownKeys()
 	res, err := c.Call("pull", module.Request{Keys: keys(known)})
 	if err != nil {
@@ -194,17 +195,17 @@ func (w *Workspace) Pull(c Caller) error {
 		}
 	}
 	for _, k := range keys(res.Missing) {
-		w.problem(k, fmt.Errorf("%s", res.Missing[k]))
+		w.Log = append(w.Log, fmt.Sprintf("%s unavailable: %s", k, res.Missing[k]))
 	}
 	for k, r := range res.Records {
 		if e := w.Entries[k]; e != nil && (r.State == "closed" || r.State == "cancelled") {
 			e.Visible = false
 		}
 	}
-	w.Snapshot = Snapshot{time.Now().UTC().Format(time.RFC3339), res.Records, res.Missing}
+	w.Snapshot = Snapshot{Time: time.Now().UTC().Format(time.RFC3339), Records: res.Records, Missing: res.Missing, Scale: w.Order}
 	w.pulling = true
 	defer func() { w.pulling = false }()
-	if err = w.Organize(false); err != nil {
+	if err = w.Organize(dry); err != nil || dry {
 		return err
 	}
 	return w.cache()
@@ -231,7 +232,7 @@ func (w *Workspace) normalized(d *Document) Task {
 	return t
 }
 func (w *Workspace) View() planning.View {
-	v := planning.View{Aliases: map[string]string{}, Local: map[string]Task{}, Remote: w.Records, Time: w.Time, Warnings: map[string]string{}, Conflicts: map[string]string{}}
+	v := planning.View{Missing: w.Missing, Order: w.Scale, Aliases: map[string]string{}, Local: map[string]Task{}, Remote: w.Records, Time: w.Time, Warnings: map[string]string{}, Conflicts: map[string]string{}}
 	for k, d := range w.Docs {
 		v.Aliases[text(d.Task["id"])] = k
 		v.Local[k] = w.normalized(d)

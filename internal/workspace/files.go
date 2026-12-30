@@ -48,6 +48,7 @@ type State struct {
 	Fields  map[string]string
 }
 type Snapshot struct {
+	Scale   *module.Order
 	Time    string
 	Records map[string]Record
 	Missing map[string]string
@@ -108,7 +109,7 @@ func Init() error {
 const stateDir = ".oneplan/state"
 const cacheDir = ".oneplan/cache"
 
-var trees = []string{"tasks", "projects", "completed"}
+var trees = []string{"tasks", "projects", "completed", "unresolved"}
 
 func ensureDir(r *os.Root, path string) error {
 	for p := path; p != "."; p = filepath.Dir(p) {
@@ -355,6 +356,13 @@ func parse(raw []byte) (Task, error) {
 				return nil, errors.New("invalid dependency")
 			}
 		}
+	}
+	if roles, ok := t["projects"]; ok {
+		primary, other, err := module.ParseProjects(roles)
+		if err != nil {
+			return nil, err
+		}
+		t["projects"] = module.ProjectRoles(primary, other)
 	}
 	t["description"] = body
 	return t, nil

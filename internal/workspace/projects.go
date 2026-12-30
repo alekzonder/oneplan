@@ -1,0 +1,167 @@
+package workspace
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+
+	"github.com/alekzonder/oneplan/internal/planning"
+	"github.com/alekzonder/oneplan/pkg/module"
+	"github.com/spf13/cobra"
+)
+
+func editRoles(value any, op string, id, replacement int) (map[string]any, error) {
+	primary, secondary, err := module.ParseProjects(value)
+	if err != nil {
+		return nil, err
+	}
+	switch op {
+	case "add":
+		if primary == 0 {
+			primary = id
+		} else {
+			secondary = append(secondary, id)
+		}
+	case "primary":
+		if primary != 0 {
+			secondary = append(secondary, primary)
+		}
+		primary = id
+	case "remove":
+		if primary == id {
+			if replacement == 0 || replacement == id {
+				return nil, fmt.Errorf("removing primary project %d requires a different --new-primary", id)
+			}
+			primary = replacement
+		}
+		secondary = slices.DeleteFunc(secondary, func(n int) bool { return n == id })
+	default:
+		return nil, fmt.Errorf("invalid project operation")
+	}
+	return module.ProjectRoles(primary, secondary), nil
+}
+
+func (w *Workspace) projectChanges(s Scope, op string, id, replacement int) ([]Task, error) {
+	var rows = []Task{}
+	updates := map[string]any{}
+	for _, k := range keys(s.Selected) {
+		d := w.Docs[k]
+		if text(d.Task["key"]) == "" {
+			s.Skipped[k] = "unpublished draft"
+			continue
+		}
+		current := w.Records[k].Task["projects"]
+		local := d.Task["projects"]
+		if op != "list" {
+			if w.Fields["projects"] != "bidirectional" || current == nil || w.Entries[k] == nil || w.Missing[k] != "" {
+				return nil, fmt.Errorf("%s: project membership unavailable or read-only; run pull", k)
+			}
+			if _, ok := w.Entries[k].Conflicts["projects"]; ok {
+				return nil, fmt.Errorf("%s: resolve projects conflict first", k)
+			}
+			next, err := editRoles(local, op, id, replacement)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", k, err)
+			}
+			if !equal(next, local) {
+				updates[k] = next
+			}
+			local = next
+		}
+		rows = append(rows, Task{"id": d.Task["id"], "key": k, "remote": current, "local": local})
+	}
+	if len(updates) > 0 {
+		for k, v := range updates {
+			w.Docs[k].Task["projects"] = v
+		}
+		if err := w.Organize(false); err != nil {
+			return nil, err
+		}
+	}
+	return rows, nil
+}
+
+func roleText(value any) string {
+	if value == nil {
+		return "unknown"
+	}
+	p, s := module.Projects(value)
+	primary := "none"
+	if p > 0 {
+		primary = fmt.Sprint(p)
+	}
+	return fmt.Sprintf("primary %s, secondary %v", primary, s)
+}
+func projectCommand(asJSON *bool) *cobra.Command {
+	project := &cobra.Command{Use: "project", Short: "Inspect or locally edit project membership"}
+	for _, op := range []string{"list", "add", "remove", "primary"} {
+		use := op + " <task>"
+		n := 1
+		if op != "list" {
+			use += " <project>"
+			n++
+		}
+		c := &cobra.Command{Use: use, Short: map[string]string{"list": "Compare snapshot and local roles", "add": "Add membership", "remove": "Remove membership", "primary": "Set the primary project"}[op], Args: cobra.ExactArgs(n)}
+		c.Flags().Bool("tree", false, "Include the task and descendants")
+		c.Flags().Bool("skip-unavailable", false, "Skip inaccessible branches with --tree")
+		if op == "remove" {
+			c.Flags().String("new-primary", "", "Replacement when removing the primary project")
+		}
+		c.RunE = func(cmd *cobra.Command, args []string) error { return runProject(cmd, args, *asJSON) }
+		project.AddCommand(c)
+	}
+	return project
+}
+func runProject(cmd *cobra.Command, args []string, asJSON bool) error {
+	tree, _ := cmd.Flags().GetBool("tree")
+	skip, _ := cmd.Flags().GetBool("skip-unavailable")
+	if skip && !tree {
+		return fmt.Errorf("--skip-unavailable requires --tree")
+	}
+	var id, replacement int
+	var err error
+	if len(args) > 1 {
+		id, err = planning.ParseProject(args[1])
+		if err != nil {
+			return err
+		}
+	}
+	if cmd.Flags().Changed("new-primary") {
+		raw, _ := cmd.Flags().GetString("new-primary")
+		replacement, err = planning.ParseProject(raw)
+		if err != nil {
+			return err
+		}
+	}
+	w, err := Open()
+	if err != nil {
+		return err
+	}
+	defer w.Close()
+	var s Scope
+	if tree {
+		s, err = w.Scope(nil, args[0], skip)
+	} else {
+		s, err = w.Scope(args[:1], "", false)
+	}
+	if err != nil {
+		return err
+	}
+	rows, err := w.projectChanges(s, cmd.Name(), id, replacement)
+	if err != nil {
+		return err
+	}
+	out := cmd.OutOrStdout()
+	if asJSON {
+		return json.NewEncoder(out).Encode(Task{"tasks": rows, "skipped": s.Skipped})
+	}
+	for _, item := range rows {
+		fmt.Fprintln(out, w.label(text(item["key"])))
+		fmt.Fprintln(out, "  Tracker:", roleText(item["remote"]))
+		fmt.Fprintln(out, "  Local:  ", roleText(item["local"]))
+	}
+	for _, k := range keys(s.Skipped) {
+		fmt.Fprintln(out, "Skipped", k, s.Skipped[k])
+	}
+	return nil
+}

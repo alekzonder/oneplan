@@ -3,6 +3,7 @@ package workspace
 import (
 	"cmp"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -137,7 +138,9 @@ func (w *Workspace) validateTree() error {
 			if !validReference(p) {
 				return fmt.Errorf("%s: parent must be an ID or key", k)
 			}
-			if parent := w.Docs[p]; parent != nil {
+			if reason := w.Missing[p]; reason != "" {
+				w.issues[k] = "parent " + p + " unavailable: " + reason
+			} else if parent := w.Docs[p]; parent != nil {
 				w.expanded[p] = true
 				if w.closed(p) && !w.closed(k) {
 					if parent.Task["key"] == nil {
@@ -155,7 +158,7 @@ func (w *Workspace) validateTree() error {
 			if !validReference(ref) {
 				return fmt.Errorf("%s: expected dependency ID or key", k)
 			}
-			if w.Docs[ref] == nil && w.Records[ref].Task == nil {
+			if w.Docs[ref] == nil && w.Records[ref].Task == nil && w.Missing[ref] == "" {
 				return fmt.Errorf("%s: unknown dependency %s", k, ref)
 			}
 		}
@@ -257,6 +260,14 @@ func (w *Workspace) target(k string, numbers map[string]string) string {
 		}
 		parts = append(parts, name)
 		p := w.ID(text(t["parent"]))
+		if year == "" && w.Missing[p] != "" {
+			segment := url.PathEscape(p)
+			if strings.EqualFold(segment, "docs") {
+				segment = "%64" + segment[1:]
+			}
+			parts = append(parts, segment, "unresolved")
+			break
+		}
 		if p == "" || w.Docs[p] == nil {
 			if t["type"] == "project" && p == "" {
 				parts = append(parts, "projects")

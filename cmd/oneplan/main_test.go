@@ -16,7 +16,7 @@ import (
 // Run this test binary as a real module process to exercise the wire format.
 func TestMain(m *testing.M) {
 	if filepath.Base(os.Args[0]) == "oneplan-fixture" {
-		module.Main(module.Description{Name: "fixture", Fields: map[string]string{"title": "bidirectional", "description": "bidirectional", "planning_status": "local", "importance": "bidirectional"}}, fixture)
+		module.Main(module.Description{Name: "fixture", Fields: map[string]string{"title": "bidirectional", "description": "bidirectional", "planning_status": "local", "importance": "bidirectional", "projects": "bidirectional", "parent": "bidirectional", "depends_on": "bidirectional", "status": "pull"}}, fixture)
 		return
 	}
 	os.Exit(m.Run())
@@ -92,7 +92,12 @@ func TestDailyWorkflow(t *testing.T) {
 		}
 		run("show", "T-1")
 		run("update", "T-1", "--title", "Test the release")
-		run("sync")
+		if got := run("sync", "--json"); !strings.Contains(got, `"sent":false`) || !strings.Contains(run("diff"), "Test the release") {
+			t.Fatal(got)
+		}
+		if got := run("sync", "--yes", "--json"); !strings.Contains(got, `"sent":true`) {
+			t.Fatal(got)
+		}
 		if result := run("ready", "--json"); !strings.Contains(result, "T-1") {
 			t.Fatal(result)
 		}
@@ -255,6 +260,76 @@ func TestIDEWorkspace(t *testing.T) {
 		t.Fatal(got)
 	}
 	if got := run("organize", "--dry-run"); got != "" {
+		t.Fatal(got)
+	}
+}
+
+func TestPublishedProjectWorkflow(t *testing.T) {
+	t.Chdir(t.TempDir())
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(exe, filepath.Join(dir, "oneplan-fixture")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ONEPLAN_MODULES_DIR", dir)
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
+	db := filepath.Join(dir, "records.json")
+	t.Setenv("ONEPLAN_TEST_DATABASE", db)
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := root()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetArgs(args)
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("%v: %s %v", args, out.String(), err)
+		}
+		return out.String()
+	}
+	run("init")
+	if err = os.WriteFile("oneplan.yaml", []byte("module: fixture\nparams: {}\nplanning:\n  project: 42\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	records := map[string]module.Record{}
+	for _, k := range []string{"T-1", "T-2"} {
+		records[k] = module.Record{Selected: true, State: "open", Version: "1", Task: module.Task{"key": k, "title": k + " title", "description": "", "status": "new", "projects": module.ProjectRoles(10, nil)}}
+	}
+	data, err := json.Marshal(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(db, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	run("pull")
+	run("update", "T-1", "--planning-status", "ready")
+	run("update", "T-2", "--title", "Unrelated change")
+	run("create", "Local", "--planning-status", "ready")
+	if !strings.Contains(run("ready", "--all"), "Local") || !strings.Contains(run("ready", "--published"), "T-1") {
+		t.Fatal("config override")
+	}
+	run("project", "add", "T-1", "42")
+	run("project", "add", "T-1", "42")
+	if !strings.Contains(run("project", "list", "T-1"), "secondary [42]") || strings.Contains(run("ready"), "T-1") {
+		t.Fatal("pending membership affected readiness")
+	}
+	got := run("sync", "T-1")
+	if strings.Contains(got, "Unrelated change") || !strings.Contains(got, "projects") || !strings.Contains(run("diff", "T-1"), "projects") {
+		t.Fatal(got)
+	}
+	run("push", "T-1")
+	if got := run("ready", "--limit", "1"); !strings.Contains(got, "T-1") || strings.Contains(got, "Local") {
+		t.Fatal(got)
+	}
+	if !strings.Contains(run("diff"), "Unrelated change") {
+		t.Fatal("unselected change lost")
+	}
+	run("project", "remove", "T-1", "42")
+	run("sync", "-y", "--tree", "T-1")
+	if got := run("ready"); strings.Contains(got, "T-1") {
 		t.Fatal(got)
 	}
 }
