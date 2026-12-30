@@ -3,17 +3,22 @@ title: Oneplan
 ---
 
 Oneplan keeps task descriptions in Markdown and calculates which tasks
-can start from a saved Tracker snapshot. You decide who takes the work.
+can start from local drafts and a saved Tracker snapshot. You decide who takes the work.
 The CLI runs on demand and works offline between synchronizations.
 
 ## First workspace
 
-[Install Oneplan](/installation), open a directory where you want to keep
-your plan, then run `oneplan init`. Review the generated
-`.oneplan/config.yaml` and configure [Yandex Tracker](/tracker).
-Keep each workspace connected to one tracker.
+[Install Oneplan](/installation) and run `oneplan init` in a new, empty
+directory. Version 0.3.0 has a new [workspace format](/workspace) with
+no migration. Keep existing plans separate.
 
-## Daily workflow
+Open the directory in your editor. Run
+`oneplan create "Test refunds" --planning-status ready`, then
+`oneplan ready`. You can [plan offline](/planning) without an account.
+To connect [Yandex Tracker](/tracker), edit `oneplan.yaml`. Each
+workspace connects to one tracker.
+
+## Work with Tracker
 
 ```sh
 oneplan pull
@@ -27,7 +32,7 @@ Inspect the [plan](/planning), edit the [task files](/workspace) and run
 `oneplan sync`. See [synchronization](/sync) for conflict handling.
 
 A draft has no remote key. Publish each draft separately with
-`oneplan publish <path>` when its content and links are ready to share.
+`oneplan publish <id>` when its content and links are ready to share.
 
 ## Extend Oneplan
 
