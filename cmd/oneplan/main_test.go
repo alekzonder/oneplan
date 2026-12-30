@@ -97,3 +97,26 @@ func TestDailyWorkflow(t *testing.T) {
 		}
 	}
 }
+
+func TestRecoverRejectedCreate(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll(".oneplan/.state", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(".oneplan/tasks", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(".oneplan/tasks/x.md", []byte("---\ntitle: X\n---\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(".oneplan/.state/base.json", []byte(`{"Pending":{"tasks/x.md":""}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i, args := range [][]string{{"recover", "tasks/x.md"}, {"recover", "tasks/x.md", "T-1", "--not-created"}, {"recover", "tasks/x.md", "--not-created"}} {
+		c := root()
+		c.SetArgs(args)
+		if err := c.Execute(); (err == nil) != (i == 2) {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+}

@@ -164,6 +164,11 @@ func (w *Workspace) load() error {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 	}
+	for k, e := range w.Entries {
+		if e == nil || e.Base == nil {
+			return fmt.Errorf("invalid stored base for %s", k)
+		}
+	}
 	if w.Entries == nil || w.Pending == nil {
 		return errors.New("invalid workspace state")
 	}
@@ -194,6 +199,11 @@ func (w *Workspace) scan() error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
+		for _, ref := range append(list(t["depends_on"]), text(t["parent"])) {
+			if !validReference(path, ref) {
+				return fmt.Errorf("%s: reference outside tasks: %s", path, ref)
+			}
+		}
 		k := text(t["key"])
 		if k == "" {
 			k = path
@@ -204,6 +214,12 @@ func (w *Workspace) scan() error {
 		w.Docs[k] = &Document{path, t, raw}
 		return nil
 	})
+}
+func validReference(path, ref string) bool {
+	if !strings.HasSuffix(ref, ".md") {
+		return true
+	}
+	return !filepath.IsAbs(ref) && strings.HasPrefix(filepath.Join(filepath.Dir(path), ref), "tasks/")
 }
 func parse(raw []byte) (Task, error) {
 	s := strings.ReplaceAll(string(raw), "\r\n", "\n")
@@ -270,6 +286,11 @@ func (w *Workspace) write(path string, b []byte, expected []byte, check bool) er
 	return w.root.Rename(tmp, path)
 }
 func (w *Workspace) save(d *Document) error {
+	for _, ref := range append(list(d.Task["depends_on"]), text(d.Task["parent"])) {
+		if !validReference(d.Path, ref) {
+			return fmt.Errorf("reference outside tasks: %s", ref)
+		}
+	}
 	t := maps.Clone(d.Task)
 	delete(t, "description")
 	h, err := yaml.Marshal(t)

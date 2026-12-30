@@ -38,3 +38,13 @@ func TestFiles(t *testing.T) {
 		t.Fatal("accepted symlink")
 	}
 }
+func TestLocalReferences(t *testing.T) {
+	for _, ref := range []string{"../../outside.md", "/tmp/outside.md", "../.state/hidden.md"} {
+		if validReference("tasks/a.md", ref) {
+			t.Fatal(ref)
+		}
+	}
+	if !validReference("tasks/sub/b.md", "../a.md") {
+		t.Fatal("valid relative reference rejected")
+	}
+}
