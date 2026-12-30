@@ -21,7 +21,11 @@ func testClient(t *testing.T, handler http.HandlerFunc) *client {
 		handler(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	return &client{base: srv.URL, http: srv.Client(), params: module.Task{"token": "secret", "organization": "org", "queries": []any{"A", "B"}}}
+	c, err := newClient(module.Task{"api_url": srv.URL + "/", "token": "secret", "organization": "org", "queries": []any{"A", "B"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }
 
 func TestPull(t *testing.T) {
@@ -214,6 +218,40 @@ func TestEmptyOrUnstableSearch(t *testing.T) {
 		})
 		if err := c.search("Queue: X", map[string]issue{}); (err == nil) != tc.valid {
 			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}
+
+func TestConfiguredEndpoint(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Accept-Language") != "ru" || r.URL.Path != "/custom/v7/issues/_search" || r.URL.Query().Get("perPage") != "17" {
+			t.Error(r.URL, r.Header.Get("Accept-Language"))
+		}
+		w.Header().Set("X-Total-Pages", "1")
+		fmt.Fprint(w, "[]")
+	}))
+	defer srv.Close()
+	c, err := newClient(module.Task{"api_url": srv.URL + "/custom/v7/", "timeout": "3s", "language": "ru", "page_size": 17})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.http.Timeout != 3*time.Second {
+		t.Fatal(c.http.Timeout)
+	}
+	if err = c.search("A", map[string]issue{}); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestInvalidEndpoint(t *testing.T) {
+	for _, raw := range []string{"", "/v3", "http://example.org", "https://secret@example.org", "https://example.org?secret", "https://example.org/#secret", "https://%zz"} {
+		if _, err := newClient(module.Task{"api_url": raw}); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Fatal(err)
+		}
+	}
+	for _, params := range []module.Task{{"timeout": "0s"}, {"timeout": "invalid"}, {"page_size": -1}} {
+		params["api_url"] = "https://example.org/v3"
+		if _, err := newClient(params); err == nil {
+			t.Fatal(params)
 		}
 	}
 }

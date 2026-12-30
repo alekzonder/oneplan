@@ -69,6 +69,10 @@ type Workspace struct {
 
 const config = `module: yandex-tracker
 params:
+  api_url: ${TRACKER_API_URL}
+  timeout: 20s
+  page_size: 50
+  language: en
   token: ${TRACKER_TOKEN}
   organization: ${TRACKER_ORG_ID}
   queries:
