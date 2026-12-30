@@ -32,6 +32,7 @@ type row struct {
 	Depends  []string    `json:"depends_on,omitempty"`
 	Parent   string      `json:"parent,omitempty"`
 	Depth    int         `json:"depth,omitempty"`
+	Stage    int         `json:"stage,omitempty"`
 	Task     module.Task `json:"task,omitempty"`
 	boost    int
 }

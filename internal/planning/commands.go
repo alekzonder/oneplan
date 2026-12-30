@@ -19,8 +19,13 @@ type report struct {
 	Counts   map[string]int `json:"counts,omitempty"`
 }
 
+type options struct {
+	tracker, reverse bool
+	depth, limit     int
+}
+
 func Commands(load func() (View, error), jsonOutput *bool) []*cobra.Command {
-	var tracker bool
+	var opts options
 	command := func(use, short string) *cobra.Command {
 		c := &cobra.Command{Use: use, Short: short, Args: cobra.NoArgs}
 		if strings.Contains(use, "<") {
@@ -38,7 +43,10 @@ func Commands(load func() (View, error), jsonOutput *bool) []*cobra.Command {
 			if cmd.Parent().Name() == "dep" {
 				name = "dep " + name
 			}
-			result, err := v.query(name, strings.Join(args, ""), tracker && name == "tree")
+			if opts.limit < 0 || (opts.depth < 0 && cmd.Flags().Changed("depth")) {
+				return fmt.Errorf("limit and depth must be nonnegative")
+			}
+			result, err := v.query(name, strings.Join(args, ""), opts)
 			if err != nil {
 				return err
 			}
@@ -56,17 +64,22 @@ func Commands(load func() (View, error), jsonOutput *bool) []*cobra.Command {
 		return c
 	}
 	tree := command("tree [key]", "Show the task hierarchy")
-	tree.Flags().BoolVar(&tracker, "tracker", false, "Use the saved snapshot only")
+	tree.Flags().BoolVar(&opts.tracker, "tracker", false, "Use the saved snapshot only")
+	tree.Flags().IntVar(&opts.depth, "depth", -1, "Maximum hierarchy depth, counting the root as zero")
+	ready := command("ready", "Rank tasks available to start")
+	ready.Flags().IntVar(&opts.limit, "limit", 0, "Maximum tasks to return, zero for all")
+	chain := command("tree <key>", "Trace blockers")
+	chain.Flags().BoolVar(&opts.reverse, "reverse", false, "Follow tasks waiting on this blocker")
 	dep := &cobra.Command{Use: "dep", Short: "Inspect or edit dependencies"}
-	dep.AddCommand(command("list [key]", "List effective blockers"), command("tree <key>", "Trace blockers"), command("cycles", "Show dependency and hierarchy cycles"))
+	dep.AddCommand(command("list [key]", "List effective blockers"), chain, command("cycles", "Show dependency and hierarchy cycles"))
 	return []*cobra.Command{
 		command("overview", "Count tasks by planning status"),
 		command("list", "List local tasks and drafts"),
 		command("show <key>", "Read a document"),
 		tree, dep,
-		command("graph", "Show effective dependencies"),
+		command("graph [key]", "Order parallel branches and their blockers"),
 		command("check", "Find broken links, cycles and uncertain data"),
-		command("ready", "Rank tasks available to start"),
+		ready,
 		command("blocked", "Explain exclusions from the queue"),
 		command("explain <key>", "Explain readiness and priority"),
 	}
@@ -91,14 +104,19 @@ func (v View) merged(tracker bool) (map[string]module.Task, map[string]bool) {
 	return tasks, parents
 }
 
-func (v View) query(name, key string, tracker bool) (report, error) {
+func (v View) query(name, key string, opts options) (report, error) {
 	out := report{Snapshot: v.Time, Tasks: []row{}}
-	tasks, parents := v.merged(tracker)
-	if key != "" && (tasks[key] == nil || name == "show" && v.Local[key] == nil) {
+	tasks, parents := v.merged(opts.tracker)
+	if name == "show" {
+		tasks = v.Local
+	}
+	if key != "" && tasks[key] == nil {
 		return out, fmt.Errorf("unknown task %q", key)
 	}
 	switch name {
-	case "graph", "check", "dep cycles":
+	case "graph":
+		return v.graph(tasks, parents, key), nil
+	case "check", "dep cycles":
 		out.Cycles = Cycles(tasks)
 		if name == "dep cycles" {
 			return out, nil
@@ -110,7 +128,7 @@ func (v View) query(name, key string, tracker bool) (report, error) {
 		}
 		return out, nil
 	case "tree", "dep tree":
-		out.Tasks = v.tree(tasks, key, name == "dep tree", tracker)
+		out.Tasks = v.tree(tasks, key, name == "dep tree", opts)
 		return out, nil
 	}
 	for _, k := range slices.Sorted(maps.Keys(tasks)) {
@@ -123,7 +141,7 @@ func (v View) query(name, key string, tracker bool) (report, error) {
 		item := v.assess(k, parents)
 		switch name {
 		case "show":
-			item.Task = v.Local[k]
+			item.Task = tasks[k]
 		case "check":
 			if !v.needsReview(item) {
 				continue
@@ -141,6 +159,9 @@ func (v View) query(name, key string, tracker bool) (report, error) {
 	}
 	if name == "ready" {
 		slices.SortFunc(out.Tasks, compare)
+		if opts.limit > 0 {
+			out.Tasks = out.Tasks[:min(opts.limit, len(out.Tasks))]
+		}
 	}
 	return out, nil
 }
@@ -160,10 +181,18 @@ func (v View) needsReview(item row) bool {
 	return item.State == "unknown"
 }
 
-func (v View) tree(tasks map[string]module.Task, key string, dependencies, tracker bool) []row {
+func (v View) tree(tasks map[string]module.Task, key string, dependencies bool, opts options) []row {
 	children := map[string][]string{}
 	keys := slices.Sorted(maps.Keys(tasks))
 	for _, k := range keys {
+		if opts.reverse {
+			item := row{Key: k}
+			v.blockers(&item)
+			for _, dep := range item.Depends {
+				children[dep] = append(children[dep], k)
+			}
+			continue
+		}
 		p := parent(tasks[k])
 		if tasks[p] == nil {
 			p = ""
@@ -180,16 +209,18 @@ func (v View) tree(tasks map[string]module.Task, key string, dependencies, track
 		seen[k] = true
 		task := tasks[k]
 		r := v.Remote[k]
-		item := row{Key: k, Depth: depth, Parent: parent(task), Title: module.Text(task["title"]), State: r.State, Context: !r.Selected && (tracker || v.Local[k] == nil)}
-		if !tracker {
+		item := row{Key: k, Depth: depth, Parent: parent(task), Title: module.Text(task["title"]), State: r.State, Context: !r.Selected && (opts.tracker || v.Local[k] == nil)}
+		if !opts.tracker {
 			item.Planning = module.Text(task["planning_status"])
 		}
 		next := children[k]
-		if dependencies {
+		if dependencies && !opts.reverse {
 			v.blockers(&item)
 			next = item.Depends
 		}
-		rows = append(rows, item)
+		if opts.depth < 0 || depth <= opts.depth {
+			rows = append(rows, item)
+		}
 		for _, child := range next {
 			visit(child, depth+1)
 		}
@@ -214,6 +245,9 @@ func (out report) print(w io.Writer) {
 	}
 	for _, item := range out.Tasks {
 		fmt.Fprint(w, strings.Repeat("  ", item.Depth), item.Key, " ", item.Title)
+		if item.Stage > 0 {
+			fmt.Fprint(w, " [stage ", item.Stage, "]")
+		}
 		if item.Context {
 			fmt.Fprint(w, " [context]")
 		}

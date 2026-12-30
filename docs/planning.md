@@ -4,7 +4,7 @@ title: Planning offline
 
 ## Find work to start
 
-Run `oneplan ready` to see which tasks can start. The first line tells you when Oneplan last checked the remote data. Run `oneplan pull` to refresh it before assigning work.
+Run `oneplan ready` to see which tasks can start. Use `oneplan ready --limit 3` for the first three after ranking. Zero returns the entire queue. The first line tells you when Oneplan last checked the remote data. Run `oneplan pull` to refresh it before assigning work.
 
 ```text
 snapshot 2026-12-30T12:00:00Z
@@ -33,12 +33,19 @@ A single project can supply the first rank. Multiple projects or missing importa
 | `oneplan list` | Local tasks including drafts |
 | `oneplan show tasks/example.md` | Draft fields and description |
 | `oneplan tree` | Hierarchy with local changes |
+| `oneplan tree TASK-7 --depth 1` | Selected root and its immediate children. Depth zero shows just the root |
 | `oneplan tree --tracker` | Saved hierarchy including context records |
 | `oneplan graph` | Tasks and their effective dependencies |
+| `oneplan graph TASK-7` | Selected subtree and its blockers, including dependencies outside the branch |
 | `oneplan dep list TASK-7` | Direct and inherited dependencies |
 | `oneplan dep tree TASK-7` | Dependency chains |
+| `oneplan dep tree TASK-7 --reverse` | Tasks waiting on this blocker, including inherited and indirect dependencies |
 | `oneplan dep cycles` | Cycles through parent and dependency links |
 | `oneplan check` | Missing links, conflicts, cycles and warnings. Returns a nonzero exit code when review is needed |
+
+## Identify parallel branches
+
+Graph stages start at 1 for tasks without dependencies. Each later stage comes after the last stage of its blockers. Tasks sharing a stage have no dependency on one another and can potentially run in parallel. The graph includes closed dependencies to show the full sequence. Use `ready` to check which tasks can start now. Missing dependencies and dependency cycles leave the affected tasks without a stage.
 
 ## Use JSON with a planner
 
