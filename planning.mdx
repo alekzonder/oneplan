@@ -56,7 +56,7 @@ Not ready
 
 ## Choose a project queue
 
-By default, `ready`, `blocked`, `graph` and `explain` use local documents,
+By default, `list`, `ready`, `blocked`, `graph` and `explain` use local documents,
 including drafts. To plan from confirmed project membership, put these
 defaults at the top level of `oneplan.yaml`, alongside `module` and `params`.
 
@@ -64,9 +64,11 @@ defaults at the top level of `oneplan.yaml`, alongside `module` and `params`.
 planning:
   published_only: true
   project: 42
+  personal_project: 99
 ```
 
-Each explicit mode replaces both defaults for one command.
+Each explicit mode replaces `project` and `published_only` for one command.
+The optional `personal_project` still applies in every mode.
 
 | Mode | What it uses |
 | --- | --- |
@@ -75,12 +77,13 @@ Each explicit mode replaces both defaults for one command.
 | `--project 42` or `--project project:42` | Published tasks with 42 as their own primary or secondary project |
 
 A project implies `--published`. You can combine those two flags. Use
-`--all` alone. These options leave `list --all` and `tree --tracker` unchanged.
+`--all` alone on queue commands. On `list`, `--all` includes completed work
+in the chosen mode and can be combined with `--published` or `--project`.
 
 Run `oneplan pull` first to save a snapshot. Published planning works
 offline. It uses local IDs and planning assessments, then reads status,
-assignment, links, membership and importance from the last complete
-snapshot. A local move or dependency edit takes effect in this view once
+assignment, links, membership and ticket importance from the last complete
+snapshot. Working projects keep their local positions. A local move or dependency edit takes effect in this view once
 confirmed. Each candidate needs a document and a matching issue selected
 by a query or reached as a descendant. If a task leaves that selection,
 its document remains available. Use `explain` to see why it dropped out.
@@ -107,6 +110,39 @@ dependencies outside the filter as context. `blocked` lists exclusions
 within the filter. If a parent, blocker or child is unavailable, use
 `check` or `explain` to see the key, relationship and reason. A saved
 document alone cannot prove a missing blocker finished.
+
+## See working projects
+
+Use `oneplan list --projects` to see each working project once. Use
+`oneplan list --roots` to include standalone roots. Both keep active work,
+including tasks in progress or under review. Use `--published` to omit
+drafts. Plain `list` shows tickets and drafts.
+
+Follow a ticket’s parents to the root to find its working project. A root
+draft with `type: project` or a root ticket with `as_project: true` is
+itself a project. The marker keeps the ticket’s original key, type and
+memberships. Its position appears only once in the path.
+
+Otherwise, the root’s primary project supplies the working project.
+If that primary is your personal project, a single secondary project
+becomes the working project. With zero or multiple secondary projects
+the branch stands alone. A root without a primary also stands alone.
+A child follows its root even when it belongs to a different project.
+Project metadata never adds a blocker.
+
+The personal project stays out of normal planning output. Use `show`
+to inspect the original roles. The direct membership filter `--project`
+still uses those saved roles, including the personal project.
+
+## Find tickets by status
+
+Run `oneplan list --published --status review --json` to match an exact
+Tracker status key. Run `oneplan list --published --status-age-over 24h --json`
+for active tickets that entered their current status more than 24 hours
+ago. Combine both filters to check long reviews. The comparison uses the
+time zone in the snapshot and excludes missing timestamps and exact
+matches at the cutoff. Refresh with `oneplan pull` before checking age
+if the snapshot is old.
 
 ## Track work locally
 
@@ -153,9 +189,11 @@ The graph retains archived dependencies so you can trace the sequence.
 
 Oneplan compares local positions from root to leaf, smallest first.
 A position of `1 / 3` precedes `2 / 1`. Equal paths use the permanent ID.
-Positions above 99 follow the same rule. The root task’s primary project, when present,
-supplies the first position for the whole branch. Secondary memberships
-never add positions.
+Positions above 99 follow the same rule. A working project supplies the
+first position for the whole branch. A project with no local importance
+appears as `unassigned` after ranked projects. Ties between unassigned
+projects use their keys. Within each project the remaining positions
+still determine the order.
 
 Published planning converts external importance to sibling positions
 before applying the project filter. For Tracker, 90, 20 and 0 become
@@ -236,11 +274,18 @@ In 0.4.0, a draft’s JSON `key` is `null`. Earlier versions repeated its
 short ID there. Context without a document has `id: null`. Graph links
 use the key when available and the local ID otherwise. `projects` lists
 direct roles. `ancestor_projects` lists distinct project numbers from
-parents, even when a number also appears in the task’s own roles.
+parents. Both omit the configured personal project.
+
+Use `working_project` for the project’s identity, title, status and
+position. Standalone branches have `standalone: true` and
+`working_project: null`. A `null` first step in `path` means the project
+has no assigned position. `state` is the execution state used for planning.
+For published tickets, `status` is the original tracker status and
+`status_start_time` is when it began, or `null` if unavailable.
 
 ```console
 $ oneplan ready --project 42 --json
-{"snapshot":"2026-12-30T12:00:00Z","tasks":[{"title":"Test refunds","state":"open","planning_status":"ready","ready":true,"path":[1,1],"projects":{"primary":10,"secondary":[42]},"ancestor_projects":[],"id":"bhr2","key":"SHOP-123"}]}
+{"snapshot":"2026-12-30T12:00:00Z","tasks":[{"path":[1,1],"status":"open","status_start_time":null,"importance":1,"working_project":{"status":"active","id":"pppp","key":"project:10","title":"Payments","importance":1},"standalone":false,"title":"Test refunds","state":"open","planning_status":"ready","ready":true,"projects":{"primary":10,"secondary":[42]},"ancestor_projects":[],"reasons":[],"id":"bhr2","key":"SHOP-123"}]}
 ```
 
 [Publish](/sync) a chosen draft explicitly with `oneplan publish <id>`.

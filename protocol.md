@@ -110,7 +110,10 @@ set `descendant` for those reached below a match unless they match directly.
 Leave both flags false on context records. Supply `children` for tree checks
 and set `mine` for tasks assigned to the current user. Use `open`, `in_progress`, `paused`, `closed`, `cancelled` or
 `unknown` for `state`. Only `closed` confirms successful completion.
-Keep the raw provider status in `task.status`. Supply the UTC completion
+Keep the raw provider status in `task.status`. Use the same field on project
+records for their own status. For tickets, include the read-only
+`task.status_start_time` as RFC 3339 with an offset when available.
+Omit it if the transition time is unknown. Supply the UTC completion
 time in `completed_at` as RFC 3339 when available. Supply an empty object for a complete empty selection.
 
 Return `partial: true` if a read could not finish. An error returned

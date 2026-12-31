@@ -126,7 +126,10 @@ set <code>descendant</code> for those reached below a match unless they match di
 Leave both flags false on context records. Supply <code>children</code> for tree checks
 and set <code>mine</code> for tasks assigned to the current user. Use <code>open</code>, <code>in_progress</code>, <code>paused</code>, <code>closed</code>, <code>cancelled</code> or
 <code>unknown</code> for <code>state</code>. Only <code>closed</code> confirms successful completion.
-Keep the raw provider status in <code>task.status</code>. Supply the UTC completion
+Keep the raw provider status in <code>task.status</code>. Use the same field on project
+records for their own status. For tickets, include the read-only
+<code>task.status_start_time</code> as RFC 3339 with an offset when available.
+Omit it if the transition time is unknown. Supply the UTC completion
 time in <code>completed_at</code> as RFC 3339 when available. Supply an empty object for a complete empty selection.</p>
 <p>Return <code>partial: true</code> if a read could not finish. An error returned
 from the handler becomes the response’s <code>error</code> string. Invalid JSON,

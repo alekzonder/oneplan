@@ -243,7 +243,7 @@ Not ready
 
 ## Choose a project queue
 
-By default, `ready`, `blocked`, `graph` and `explain` use local documents,
+By default, `list`, `ready`, `blocked`, `graph` and `explain` use local documents,
 including drafts. To plan from confirmed project membership, put these
 defaults at the top level of `oneplan.yaml`, alongside `module` and `params`.
 
@@ -251,9 +251,11 @@ defaults at the top level of `oneplan.yaml`, alongside `module` and `params`.
 planning:
   published_only: true
   project: 42
+  personal_project: 99
 ```
 
-Each explicit mode replaces both defaults for one command.
+Each explicit mode replaces `project` and `published_only` for one command.
+The optional `personal_project` still applies in every mode.
 
 | Mode | What it uses |
 | --- | --- |
@@ -262,12 +264,13 @@ Each explicit mode replaces both defaults for one command.
 | `--project 42` or `--project project:42` | Published tasks with 42 as their own primary or secondary project |
 
 A project implies `--published`. You can combine those two flags. Use
-`--all` alone. These options leave `list --all` and `tree --tracker` unchanged.
+`--all` alone on queue commands. On `list`, `--all` includes completed work
+in the chosen mode and can be combined with `--published` or `--project`.
 
 Run `oneplan pull` first to save a snapshot. Published planning works
 offline. It uses local IDs and planning assessments, then reads status,
-assignment, links, membership and importance from the last complete
-snapshot. A local move or dependency edit takes effect in this view once
+assignment, links, membership and ticket importance from the last complete
+snapshot. Working projects keep their local positions. A local move or dependency edit takes effect in this view once
 confirmed. Each candidate needs a document and a matching issue selected
 by a query or reached as a descendant. If a task leaves that selection,
 its document remains available. Use `explain` to see why it dropped out.
@@ -294,6 +297,39 @@ dependencies outside the filter as context. `blocked` lists exclusions
 within the filter. If a parent, blocker or child is unavailable, use
 `check` or `explain` to see the key, relationship and reason. A saved
 document alone cannot prove a missing blocker finished.
+
+## See working projects
+
+Use `oneplan list --projects` to see each working project once. Use
+`oneplan list --roots` to include standalone roots. Both keep active work,
+including tasks in progress or under review. Use `--published` to omit
+drafts. Plain `list` shows tickets and drafts.
+
+Follow a ticket’s parents to the root to find its working project. A root
+draft with `type: project` or a root ticket with `as_project: true` is
+itself a project. The marker keeps the ticket’s original key, type and
+memberships. Its position appears only once in the path.
+
+Otherwise, the root’s primary project supplies the working project.
+If that primary is your personal project, a single secondary project
+becomes the working project. With zero or multiple secondary projects
+the branch stands alone. A root without a primary also stands alone.
+A child follows its root even when it belongs to a different project.
+Project metadata never adds a blocker.
+
+The personal project stays out of normal planning output. Use `show`
+to inspect the original roles. The direct membership filter `--project`
+still uses those saved roles, including the personal project.
+
+## Find tickets by status
+
+Run `oneplan list --published --status review --json` to match an exact
+Tracker status key. Run `oneplan list --published --status-age-over 24h --json`
+for active tickets that entered their current status more than 24 hours
+ago. Combine both filters to check long reviews. The comparison uses the
+time zone in the snapshot and excludes missing timestamps and exact
+matches at the cutoff. Refresh with `oneplan pull` before checking age
+if the snapshot is old.
 
 ## Track work locally
 
@@ -340,9 +376,11 @@ The graph retains archived dependencies so you can trace the sequence.
 
 Oneplan compares local positions from root to leaf, smallest first.
 A position of `1 / 3` precedes `2 / 1`. Equal paths use the permanent ID.
-Positions above 99 follow the same rule. The root task’s primary project, when present,
-supplies the first position for the whole branch. Secondary memberships
-never add positions.
+Positions above 99 follow the same rule. A working project supplies the
+first position for the whole branch. A project with no local importance
+appears as `unassigned` after ranked projects. Ties between unassigned
+projects use their keys. Within each project the remaining positions
+still determine the order.
 
 Published planning converts external importance to sibling positions
 before applying the project filter. For Tracker, 90, 20 and 0 become
@@ -423,11 +461,18 @@ In 0.4.0, a draft’s JSON `key` is `null`. Earlier versions repeated its
 short ID there. Context without a document has `id: null`. Graph links
 use the key when available and the local ID otherwise. `projects` lists
 direct roles. `ancestor_projects` lists distinct project numbers from
-parents, even when a number also appears in the task’s own roles.
+parents. Both omit the configured personal project.
+
+Use `working_project` for the project’s identity, title, status and
+position. Standalone branches have `standalone: true` and
+`working_project: null`. A `null` first step in `path` means the project
+has no assigned position. `state` is the execution state used for planning.
+For published tickets, `status` is the original tracker status and
+`status_start_time` is when it began, or `null` if unavailable.
 
 ```console
 $ oneplan ready --project 42 --json
-{"snapshot":"2026-12-30T12:00:00Z","tasks":[{"title":"Test refunds","state":"open","planning_status":"ready","ready":true,"path":[1,1],"projects":{"primary":10,"secondary":[42]},"ancestor_projects":[],"id":"bhr2","key":"SHOP-123"}]}
+{"snapshot":"2026-12-30T12:00:00Z","tasks":[{"path":[1,1],"status":"open","status_start_time":null,"importance":1,"working_project":{"status":"active","id":"pppp","key":"project:10","title":"Payments","importance":1},"standalone":false,"title":"Test refunds","state":"open","planning_status":"ready","ready":true,"projects":{"primary":10,"secondary":[42]},"ancestor_projects":[],"reasons":[],"id":"bhr2","key":"SHOP-123"}]}
 ```
 
 [Publish](/sync) a chosen draft explicitly with `oneplan publish <id>`.
@@ -546,7 +591,10 @@ set `descendant` for those reached below a match unless they match directly.
 Leave both flags false on context records. Supply `children` for tree checks
 and set `mine` for tasks assigned to the current user. Use `open`, `in_progress`, `paused`, `closed`, `cancelled` or
 `unknown` for `state`. Only `closed` confirms successful completion.
-Keep the raw provider status in `task.status`. Supply the UTC completion
+Keep the raw provider status in `task.status`. Use the same field on project
+records for their own status. For tickets, include the read-only
+`task.status_start_time` as RFC 3339 with an offset when available.
+Omit it if the transition time is unknown. Supply the UTC completion
 time in `completed_at` as RFC 3339 when available. Supply an empty object for a complete empty selection.
 
 Return `partial: true` if a read could not finish. An error returned
@@ -647,6 +695,16 @@ only once. Use `remove SHOP-42 20 --secondary` under the same command group
 to remove a secondary. Use `oneplan task project remove SHOP-42 10` to clear
 a matching primary without promoting a secondary. A module may refuse to
 publish the proposed roles. Repeating an edit is harmless. Drafts are skipped.
+
+To include a branch in your personal project, use
+`oneplan task project add SHOP-42 99 --secondary --tree` with your own
+project number. Review `oneplan diff --tree SHOP-42`. Configuring
+`planning.personal_project` alone never changes membership.
+
+For a single issue without children, `oneplan task project demote SHOP-42 10`
+proposes moving the primary into the secondary set in one operation.
+The Tracker module rejects this proposal before writing because atomic
+removal of the primary is unverified. The local edit remains pending.
 
 Review the local changes and use `push` or confirm a sync to share them.
 The published queue uses confirmed roles until the server accepts the edit.
@@ -817,7 +875,17 @@ Previously published tasks remain linked after leaving the selection.
 Every available descendant becomes a regular document. Parents, projects
 and blocker chains outside these branches stay in the snapshot as context.
 Following a parent or blocker does not open its other branches.
-Project references use `project:<shortId>`. No rank is inferred for a project without `importance`.
+Project references use `project:<shortId>`. The snapshot keeps the project
+status as supplied by Tracker, using the key or, if absent, the ID for a
+status object. Project importance is read-only. No rank is inferred for
+a project without `importance`. If Tracker denies access or cannot find
+a project, the issue keeps its project IDs. A temporary service failure
+leaves the previous complete snapshot in place.
+
+The snapshot records when an issue entered its current status only if
+Tracker supplies a valid `statusStartTime` with a time zone. The module
+keeps the offset in `status_start_time` and omits this field from Markdown.
+An issue update or resolution time cannot supply a missing start time.
 
 The assignee ID must match your login exactly or equal your numeric
 Tracker UID in decimal form. A matching nonempty Cloud UID also works.
@@ -833,10 +901,14 @@ keeps dependent work out of [ready](/planning). Unrecognized types
 remain unknown. Make status changes in Tracker and pull again.
 
 A recognized `statusType.key` on the issue takes precedence, followed by
-`statusType.id`. If the type is absent, Oneplan looks up the status key
+`statusType.id`. An empty `statusType: {}` also counts as absent.
+If the type is absent, Oneplan looks up the status key
 in a local cache for this API root, organization ID and organization kind.
-It reads pages of `/statuses` only until all needed keys are found.
-Known mappings have no expiry. A key missing from the complete directory
+It reads pages of `/statuses` until it finds the needed types or reaches
+the last page. Entries without a type count toward the page totals.
+If no source supplies a type, Oneplan keeps the original key and marks
+the task `unknown`. It cannot enter the ready queue or satisfy a dependency.
+Known mappings have no expiry. A type missing from the complete directory
 is checked again after 24 hours. An issue can supply a type at any time.
 
 Use `oneplan pull --refresh-cache` to rebuild the whole directory, for
@@ -875,13 +947,18 @@ The module reads the issue again before writing. It checks the version,
 primary and full secondary set, then sends only the roles that changed. It reads back both roles to
 confirm the result. An omitted project field blocks edits. Explicit
 `project: null` indicates no membership. A null primary with secondary
-IDs keeps those memberships without promoting any of them. A nonempty
-secondary list with the primary field omitted makes the read incomplete.
+IDs keeps those memberships without promoting any of them. A project
+object with the primary field omitted makes the read incomplete.
 
-Oneplan can send secondary changes while a primary remains set.
-You can propose and preview changes that leave no primary, including
-clearing all projects. The module refuses those writes because the
-Tracker API behavior is unverified. The edits stay pending locally.
+For writes, both the preflight and the confirmation require explicit
+roles with a secondary array or an explicit `project: null`.
+
+You can add, replace or remove secondary projects while the primary
+stays unchanged, even if the issue has no primary. Removing the last
+secondary sends an empty list. Oneplan refuses to clear or demote an
+existing primary because Tracker's handling of that change is unverified.
+The edits stay pending locally. After a version conflict, pull again
+even if the remote roles already match your edit.
 
 [Tracker project moves](https://yandex.ru/support/tracker/ru/manager/create-project.html)
 can include children. The API does not guarantee that a primary change
@@ -998,6 +1075,22 @@ transliterating Russian. Supply a slug if no usable characters remain.
 Changing the title preserves the slug. Keep path separators out of slugs.
 
 ## Change the order
+
+Each working Tracker project has one document in
+`projects/<slug>-<id>/0000-project.md`. Its stable key is `project:<number>`.
+The directory initially has no number and the document has no
+`importance`. Use `oneplan move project:20 --first` or the short ID to
+number the projects from 1. Commit the Markdown and the accompanying
+`docs/` files to keep positions, IDs and notes across fresh checkouts.
+A pull refreshes the title and status. Moving this document stays local
+and leaves ticket scores alone.
+
+Use `oneplan update QA-1 --as-project` to group a root ticket and its
+children as a project. The local YAML marker `as_project: true` survives
+publication. The ticket keeps its own synchronized importance.
+Use `oneplan update QA-1 --as-project=false` to remove the marker.
+A previously imported project document stays on disk with its notes
+when you later designate it as personal. It has no place in the plan.
 
 Active siblings have consecutive `importance` values starting at 1.
 Root projects and standalone tasks have separate sequences. Numbers use

@@ -64,7 +64,17 @@ Previously published tasks remain linked after leaving the selection.
 Every available descendant becomes a regular document. Parents, projects
 and blocker chains outside these branches stay in the snapshot as context.
 Following a parent or blocker does not open its other branches.
-Project references use `project:<shortId>`. No rank is inferred for a project without `importance`.
+Project references use `project:<shortId>`. The snapshot keeps the project
+status as supplied by Tracker, using the key or, if absent, the ID for a
+status object. Project importance is read-only. No rank is inferred for
+a project without `importance`. If Tracker denies access or cannot find
+a project, the issue keeps its project IDs. A temporary service failure
+leaves the previous complete snapshot in place.
+
+The snapshot records when an issue entered its current status only if
+Tracker supplies a valid `statusStartTime` with a time zone. The module
+keeps the offset in `status_start_time` and omits this field from Markdown.
+An issue update or resolution time cannot supply a missing start time.
 
 The assignee ID must match your login exactly or equal your numeric
 Tracker UID in decimal form. A matching nonempty Cloud UID also works.
@@ -80,10 +90,14 @@ keeps dependent work out of [ready](/planning). Unrecognized types
 remain unknown. Make status changes in Tracker and pull again.
 
 A recognized `statusType.key` on the issue takes precedence, followed by
-`statusType.id`. If the type is absent, Oneplan looks up the status key
+`statusType.id`. An empty `statusType: {}` also counts as absent.
+If the type is absent, Oneplan looks up the status key
 in a local cache for this API root, organization ID and organization kind.
-It reads pages of `/statuses` only until all needed keys are found.
-Known mappings have no expiry. A key missing from the complete directory
+It reads pages of `/statuses` until it finds the needed types or reaches
+the last page. Entries without a type count toward the page totals.
+If no source supplies a type, Oneplan keeps the original key and marks
+the task `unknown`. It cannot enter the ready queue or satisfy a dependency.
+Known mappings have no expiry. A type missing from the complete directory
 is checked again after 24 hours. An issue can supply a type at any time.
 
 Use `oneplan pull --refresh-cache` to rebuild the whole directory, for
@@ -122,13 +136,18 @@ The module reads the issue again before writing. It checks the version,
 primary and full secondary set, then sends only the roles that changed. It reads back both roles to
 confirm the result. An omitted project field blocks edits. Explicit
 `project: null` indicates no membership. A null primary with secondary
-IDs keeps those memberships without promoting any of them. A nonempty
-secondary list with the primary field omitted makes the read incomplete.
+IDs keeps those memberships without promoting any of them. A project
+object with the primary field omitted makes the read incomplete.
 
-Oneplan can send secondary changes while a primary remains set.
-You can propose and preview changes that leave no primary, including
-clearing all projects. The module refuses those writes because the
-Tracker API behavior is unverified. The edits stay pending locally.
+For writes, both the preflight and the confirmation require explicit
+roles with a secondary array or an explicit `project: null`.
+
+You can add, replace or remove secondary projects while the primary
+stays unchanged, even if the issue has no primary. Removing the last
+secondary sends an empty list. Oneplan refuses to clear or demote an
+existing primary because Tracker's handling of that change is unverified.
+The edits stay pending locally. After a version conflict, pull again
+even if the remote roles already match your edit.
 
 [Tracker project moves](https://yandex.ru/support/tracker/ru/manager/create-project.html)
 can include children. The API does not guarantee that a primary change

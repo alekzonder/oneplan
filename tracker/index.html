@@ -49,7 +49,16 @@ server defaults. Supported languages are <code>en</code> and <code>ru</code>. Wi
 Every available descendant becomes a regular document. Parents, projects
 and blocker chains outside these branches stay in the snapshot as context.
 Following a parent or blocker does not open its other branches.
-Project references use <code>project:&lt;shortId&gt;</code>. No rank is inferred for a project without <code>importance</code>.</p>
+Project references use <code>project:&lt;shortId&gt;</code>. The snapshot keeps the project
+status as supplied by Tracker, using the key or, if absent, the ID for a
+status object. Project importance is read-only. No rank is inferred for
+a project without <code>importance</code>. If Tracker denies access or cannot find
+a project, the issue keeps its project IDs. A temporary service failure
+leaves the previous complete snapshot in place.</p>
+<p>The snapshot records when an issue entered its current status only if
+Tracker supplies a valid <code>statusStartTime</code> with a time zone. The module
+keeps the offset in <code>status_start_time</code> and omits this field from Markdown.
+An issue update or resolution time cannot supply a missing start time.</p>
 <p>The assignee ID must match your login exactly or equal your numeric
 Tracker UID in decimal form. A matching nonempty Cloud UID also works.
 Display names do not count.</p>
@@ -62,10 +71,14 @@ For a closed issue, resolutions such as <code>cancelled</code>, <code>duplicate<
 keeps dependent work out of <a href="/oneplan/planning">ready</a>. Unrecognized types
 remain unknown. Make status changes in Tracker and pull again.</p>
 <p>A recognized <code>statusType.key</code> on the issue takes precedence, followed by
-<code>statusType.id</code>. If the type is absent, Oneplan looks up the status key
+<code>statusType.id</code>. An empty <code>statusType: {}</code> also counts as absent.
+If the type is absent, Oneplan looks up the status key
 in a local cache for this API root, organization ID and organization kind.
-It reads pages of <code>/statuses</code> only until all needed keys are found.
-Known mappings have no expiry. A key missing from the complete directory
+It reads pages of <code>/statuses</code> until it finds the needed types or reaches
+the last page. Entries without a type count toward the page totals.
+If no source supplies a type, Oneplan keeps the original key and marks
+the task <code>unknown</code>. It cannot enter the ready queue or satisfy a dependency.
+Known mappings have no expiry. A type missing from the complete directory
 is checked again after 24 hours. An issue can supply a type at any time.</p>
 <p>Use <code>oneplan pull --refresh-cache</code> to rebuild the whole directory, for
 example after a workflow change. An interrupted read leaves the previous
@@ -122,12 +135,16 @@ Tracker supports one primary and up to 39 secondary projects.</p>
 primary and full secondary set, then sends only the roles that changed. It reads back both roles to
 confirm the result. An omitted project field blocks edits. Explicit
 <code>project: null</code> indicates no membership. A null primary with secondary
-IDs keeps those memberships without promoting any of them. A nonempty
-secondary list with the primary field omitted makes the read incomplete.</p>
-<p>Oneplan can send secondary changes while a primary remains set.
-You can propose and preview changes that leave no primary, including
-clearing all projects. The module refuses those writes because the
-Tracker API behavior is unverified. The edits stay pending locally.</p>
+IDs keeps those memberships without promoting any of them. A project
+object with the primary field omitted makes the read incomplete.</p>
+<p>For writes, both the preflight and the confirmation require explicit
+roles with a secondary array or an explicit <code>project: null</code>.</p>
+<p>You can add, replace or remove secondary projects while the primary
+stays unchanged, even if the issue has no primary. Removing the last
+secondary sends an empty list. Oneplan refuses to clear or demote an
+existing primary because Tracker’s handling of that change is unverified.
+The edits stay pending locally. After a version conflict, pull again
+even if the remote roles already match your edit.</p>
 <p><a href="https://yandex.ru/support/tracker/ru/manager/create-project.html">Tracker project moves</a>
 can include children. The API does not guarantee that a primary change
 leaves children alone, so Oneplan blocks that change on any parent,

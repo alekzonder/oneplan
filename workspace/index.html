@@ -105,6 +105,20 @@ Otherwise Oneplan derives it from the title, using hyphens and
 transliterating Russian. Supply a slug if no usable characters remain.
 Changing the title preserves the slug. Keep path separators out of slugs.</p>
 <h2 id="change-the-order"><a class="blume-heading-anchor" href="#change-the-order">Change the order</a></h2>
+<p>Each working Tracker project has one document in
+<code>projects/&lt;slug&gt;-&lt;id&gt;/0000-project.md</code>. Its stable key is <code>project:&lt;number&gt;</code>.
+The directory initially has no number and the document has no
+<code>importance</code>. Use <code>oneplan move project:20 --first</code> or the short ID to
+number the projects from 1. Commit the Markdown and the accompanying
+<code>docs/</code> files to keep positions, IDs and notes across fresh checkouts.
+A pull refreshes the title and status. Moving this document stays local
+and leaves ticket scores alone.</p>
+<p>Use <code>oneplan update QA-1 --as-project</code> to group a root ticket and its
+children as a project. The local YAML marker <code>as_project: true</code> survives
+publication. The ticket keeps its own synchronized importance.
+Use <code>oneplan update QA-1 --as-project=false</code> to remove the marker.
+A previously imported project document stays on disk with its notes
+when you later designate it as personal. It has no place in the plan.</p>
 <p>Active siblings have consecutive <code>importance</code> values starting at 1.
 Root projects and standalone tasks have separate sequences. Numbers use
 at least four digits, widening together once a group exceeds 9,999 entries.</p>

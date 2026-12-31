@@ -67,6 +67,14 @@ only once. Use <code>remove SHOP-42 20 --secondary</code> under the same command
 to remove a secondary. Use <code>oneplan task project remove SHOP-42 10</code> to clear
 a matching primary without promoting a secondary. A module may refuse to
 publish the proposed roles. Repeating an edit is harmless. Drafts are skipped.</p>
+<p>To include a branch in your personal project, use
+<code>oneplan task project add SHOP-42 99 --secondary --tree</code> with your own
+project number. Review <code>oneplan diff --tree SHOP-42</code>. Configuring
+<code>planning.personal_project</code> alone never changes membership.</p>
+<p>For a single issue without children, <code>oneplan task project demote SHOP-42 10</code>
+proposes moving the primary into the secondary set in one operation.
+The Tracker module rejects this proposal before writing because atomic
+removal of the primary is unverified. The local edit remains pending.</p>
 <p>Review the local changes and use <code>push</code> or confirm a sync to share them.
 The published queue uses confirmed roles until the server accepts the edit.
 Definitively rejected project edits stay pending and independent jobs can
