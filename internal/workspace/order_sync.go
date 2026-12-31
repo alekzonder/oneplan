@@ -29,7 +29,7 @@ func (w *Workspace) ordered(local []string) ([]string, string) {
 
 func (w *Workspace) planOrder(local []string) error {
 	for _, k := range local {
-		if remoteGroup(Record{Task: w.Entries[k].Base}) != w.group(k) {
+		if w.groupFor(k, w.Entries[k].Base) != w.group(k) {
 			return fmt.Errorf("send the parent change for %s separately before moving siblings; keep the current importance for now", k)
 		}
 	}
@@ -39,6 +39,7 @@ func (w *Workspace) planOrder(local []string) error {
 	}
 	for i, k := range local {
 		e := w.Entries[k]
+		e.Group = w.group(k)
 		e.Target = nil
 		e.OrderIssue = issue
 		if issue == "" && remote[i] != k {
@@ -63,8 +64,8 @@ func (w *Workspace) changedGroups(next map[string]Record) map[string]bool {
 			continue
 		}
 		r := next[k]
-		old := remoteGroup(Record{Task: e.Base})
-		if !r.Selected && !r.Descendant || remoteGroup(r) != old || r.State == "closed" || r.State == "cancelled" {
+		old := cmp.Or(e.Group, w.groupFor(k, e.Base))
+		if !r.Selected && !r.Descendant || w.groupFor(k, r.Task) != old || r.State == "closed" || r.State == "cancelled" {
 			changed[old] = true
 		}
 	}
@@ -102,7 +103,9 @@ func (w *Workspace) inspectOrder(group []string) orderState {
 		if w.pulling {
 			state.clone = state.clone || e.cloned
 			e.cloned = false
-			state.membershipChanged = state.membershipChanged || e.Visible != (r.Selected || r.Descendant)
+			g := w.groupFor(k, r.Task)
+			state.membershipChanged = state.membershipChanged || e.Visible != (r.Selected || r.Descendant) || e.Group != "" && e.Group != g
+			e.Group = g
 			state.changed = state.changed || state.membershipChanged || !equal(e.Base["importance"], r.Task["importance"])
 			e.Visible = r.Selected || r.Descendant
 			if strings.HasPrefix(w.Docs[k].Path, "completed/") {
@@ -210,20 +213,10 @@ func (w *Workspace) resolveOrder(c Caller, k, side string) error {
 	return w.Organize(false)
 }
 
-func remoteGroup(r Record) string {
-	if p := text(r.Task["parent"]); p != "" {
-		return p
-	}
-	if r.Task["type"] == "project" {
-		return "projects"
-	}
-	return "tasks"
-}
-
-func members(records map[string]Record, group string) map[string]any {
+func (w *Workspace) members(records map[string]Record, group string) map[string]any {
 	out := map[string]any{}
 	for k, r := range records {
-		if (r.Selected || r.Descendant) && remoteGroup(r) == group && r.State != "closed" && r.State != "cancelled" {
+		if (r.Selected || r.Descendant) && w.groupFor(k, r.Task) == group && r.State != "closed" && r.State != "cancelled" {
 			out[k] = r.Task["importance"]
 		}
 	}
@@ -267,7 +260,7 @@ func (w *Workspace) expandGroup(b *Batch, g string) error {
 	if w.Order == nil || !w.Order.Independent || w.Fields["importance"] != "bidirectional" {
 		return fmt.Errorf("module cannot safely reorder selected tasks")
 	}
-	if w.Missing[g] != "" {
+	if w.Missing[g] != "" && !projectRecord(g) {
 		return fmt.Errorf("unavailable parent %s; cannot reorder", g)
 	}
 	for _, child := range w.Records[g].Children {
@@ -275,7 +268,7 @@ func (w *Workspace) expandGroup(b *Batch, g string) error {
 			return fmt.Errorf("unavailable sibling %s; cannot reorder", child)
 		}
 	}
-	local := keys(members(w.Records, g))
+	local := keys(w.members(w.Records, g))
 	for _, k := range local {
 		e := w.Entries[k]
 		if e == nil || w.Docs[k] == nil || w.group(k) != g || !e.Visible || !equal(e.Base["importance"], w.Records[k].Task["importance"]) {

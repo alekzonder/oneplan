@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -161,7 +162,7 @@ func (c *client) write(r module.Request, push bool) (res module.Response, err er
 		return res, fmt.Errorf("unconfirmed issue key")
 	}
 	if _, changed := body["project"]; changed {
-		current, err := c.record(key, issue{}, ref{}, nil)
+		current, err := c.membership(key)
 		if err != nil {
 			return res, fmt.Errorf("verify projects: %w", err)
 		}
@@ -240,30 +241,38 @@ func sameProjects(a, b any) bool {
 	return err == nil && other == nil && p == q && slices.Equal(s, t)
 }
 
+// A partial project object is enough for display but cannot verify a replacement set.
+func (c *client) membership(key string) (module.Record, error) {
+	cards := map[string]issue{}
+	current, err := c.record(key, issue{}, ref{}, cards)
+	if err != nil {
+		return current, err
+	}
+	var roles *struct{ Secondary []json.RawMessage }
+	if json.Unmarshal(cards[key].Project, &roles) != nil || roles != nil && roles.Secondary == nil {
+		return current, fmt.Errorf("project membership unavailable or incomplete")
+	}
+	return current, nil
+}
+
 func (c *client) projectChange(r module.Request, key string, roles any, body module.Task) error {
 	primary, secondary, err := module.ParseProjects(roles)
 	if err != nil {
 		return err
 	}
-	if primary == 0 {
-		return fmt.Errorf("%w: Tracker writes without a primary project are unsupported", module.ErrRejected)
-	}
 	if len(secondary) >= 40 {
 		return fmt.Errorf("%w: at most 39 secondary projects", module.ErrRejected)
 	}
-	current, err := c.record(key, issue{}, ref{}, nil)
+	current, err := c.membership(key)
 	if err != nil {
 		return err
 	}
 	actual := current.Task["projects"]
-	if sameProjects(actual, roles) {
-		return nil
-	}
-	if actual == nil {
-		return fmt.Errorf("project membership unavailable")
-	}
 	if current.Version != r.Version || !sameProjects(actual, r.Before["projects"]) {
 		return fmt.Errorf("project membership or version changed")
+	}
+	if sameProjects(actual, roles) {
+		return nil
 	}
 	patch := module.Task{}
 	previous, others := module.Projects(actual)
@@ -271,6 +280,9 @@ func (c *client) projectChange(r module.Request, key string, roles any, body mod
 		patch["secondary"] = secondary
 	}
 	if primary != previous {
+		if primary == 0 {
+			return fmt.Errorf("%w: Tracker cannot safely clear or demote the primary project", module.ErrRejected)
+		}
 		if len(current.Children) > 0 {
 			return fmt.Errorf("%w: changing primary project may also change child issues", module.ErrRejected)
 		}

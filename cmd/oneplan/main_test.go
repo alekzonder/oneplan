@@ -29,6 +29,9 @@ func fixture(op string, r module.Request) (module.Response, error) {
 			return res, err
 		}
 	}
+	if r.Task["as_project"] != nil || r.Changes["as_project"] != nil {
+		return res, fmt.Errorf("local project marker sent to module")
+	}
 	if op != "push" {
 		return res, nil
 	}
@@ -74,14 +77,18 @@ func TestDailyWorkflow(t *testing.T) {
 		}
 		return b.String()
 	}
-	for range 2 {
+	for i := range 2 {
 		t.Chdir(t.TempDir())
 		t.Setenv("ONEPLAN_TEST_DATABASE", filepath.Join(t.TempDir(), "records.json"))
 		run("init")
 		if err = os.WriteFile("oneplan.yaml", []byte("module: fixture\nparams: {}\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		id := strings.Fields(run("create", "Write tests", "--planning-status", "ready"))[0]
+		args := []string{"create", "Write tests", "--planning-status", "ready"}
+		if i == 1 {
+			args = append(args, "--as-project")
+		}
+		id := strings.Fields(run(args...))[0]
 		run("sync")
 		if !strings.Contains(run("status"), "draft") {
 			t.Fatal("draft lost")
@@ -91,6 +98,9 @@ func TestDailyWorkflow(t *testing.T) {
 			t.Fatal(got)
 		}
 		run("show", "T-1")
+		if i == 1 {
+			checkProjectMarker(t, run, id)
+		}
 		run("update", "T-1", "--title", "Test the release")
 		if got := run("sync", "--json"); !strings.Contains(got, `"sent":false`) || !strings.Contains(run("diff"), "Test the release") {
 			t.Fatal(got)
@@ -111,6 +121,29 @@ func TestDailyWorkflow(t *testing.T) {
 		if result := run("diff", "--json"); !strings.Contains(result, `"changes":[]`) {
 			t.Fatal(result)
 		}
+	}
+}
+
+func checkProjectMarker(t *testing.T, run func(...string) string, id string) {
+	t.Helper()
+	run("pull")
+	for _, marked := range []bool{true, false, true} {
+		w, err := workspace.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := w.Docs["T-1"]
+		w.Close()
+		if d == nil || d.Task["id"] != id || d.Task["type"] != "task" || strings.HasPrefix(d.Path, "projects/") != marked {
+			t.Fatal(d)
+		}
+		if value, ok := d.Task["as_project"]; ok != marked || marked && value != true {
+			t.Fatal(d.Task)
+		}
+		run("update", id, fmt.Sprintf("--as-project=%t", !marked))
+	}
+	if got := run("diff", "--json"); !strings.Contains(got, `"changes":[]`) {
+		t.Fatal(got)
 	}
 }
 
@@ -213,6 +246,9 @@ func TestIDEWorkspace(t *testing.T) {
 	run("init")
 	p := create("Возвраты", "--type", "project", "--slug", "refunds")
 	s := create("Обработка", "--type", "story", "--parent", p)
+	if _, err := invoke("update", s, "--as-project"); err == nil {
+		t.Fatal("accepted child as project")
+	}
 	a := create("Контракт", "--parent", s, "--planning-status", "ready")
 	b := create("Тесты", "--parent", s, "--planning-status", "ready")
 	run("dep", "add", b, a)
@@ -319,6 +355,7 @@ func TestPublishedProjectWorkflow(t *testing.T) {
 		"task project remove T-1 42 --primary --secondary",
 		"task project remove T-1 42 --new-primary 10",
 		"task project list T-1 --skip-unavailable",
+		"task project demote T-1 42",
 	} {
 		bad := root()
 		bad.SetArgs(strings.Fields(args))
@@ -360,6 +397,18 @@ func TestPublishedProjectWorkflow(t *testing.T) {
 	}
 
 	checkProjectClearing(t, run)
+	checkProjectDemotion(t, run)
+}
+
+func checkProjectDemotion(t *testing.T, run func(...string) string) {
+	t.Helper()
+	run("task", "project", "add", "T-2", "42", "--secondary")
+	for range 2 {
+		got := run("task", "project", "demote", "T-2", "10")
+		if !strings.Contains(got, "primary 10, secondary []") || !strings.Contains(got, "primary none, secondary [10 42]") {
+			t.Fatal(got)
+		}
+	}
 }
 
 func checkProjectClearing(t *testing.T, run func(...string) string) {

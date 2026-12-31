@@ -3,12 +3,12 @@ package workspace
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"strings"
+
 	"github.com/alekzonder/oneplan/internal/planning"
 	"github.com/alekzonder/oneplan/internal/provider"
 	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
-	"maps"
-	"strings"
 )
 
 func (w *Workspace) remote(op string, args []string, refresh bool) error {
@@ -47,6 +47,9 @@ func (w *Workspace) report(diff bool) []Task { return w.reportFor(diff, nil) }
 func (w *Workspace) reportFor(diff bool, b *Batch) []Task {
 	out := []Task{}
 	for _, k := range keys(w.Docs) {
+		if projectRecord(k) {
+			continue
+		}
 		if b != nil && !b.Selected[k] && !b.Added[k] {
 			continue
 		}
@@ -148,6 +151,9 @@ func (w *Workspace) execute(cmd *cobra.Command, args []string) error {
 		if cmd.Flags().Changed("importance") {
 			fields["importance"], _ = cmd.Flags().GetInt("importance")
 		}
+		if cmd.Flags().Changed("as-project") {
+			fields["as_project"], _ = cmd.Flags().GetBool("as-project")
+		}
 		return w.Edit(op, args[0], fields)
 	case "move":
 		for _, flag := range []string{"first", "last", "before", "after"} {
@@ -235,15 +241,6 @@ func Commands(asJSON *bool) []*cobra.Command {
 		}
 		defer w.Close()
 		v := w.View()
-		var cfg struct{ Planning planning.Config }
-		data, err := w.root.ReadFile("oneplan.yaml")
-		if err != nil {
-			return v, err
-		}
-		if err = yaml.Unmarshal(data, &cfg); err != nil {
-			return v, fmt.Errorf("invalid planning configuration in oneplan.yaml")
-		}
-		v.Config = cfg.Planning
 		if name == "check" {
 			if err := w.Organize(true); err != nil {
 				return v, err
@@ -275,6 +272,7 @@ func Commands(asJSON *bool) []*cobra.Command {
 		for _, f := range []string{"type", "queue", "parent", "planning-status", "slug"} {
 			c.Flags().String(f, "", f)
 		}
+		c.Flags().Bool("as-project", false, "Organize a root task as a local project (clear with --as-project=false)")
 		c.Flags().Int("importance", 0, "sibling position starting at 1")
 		commands = append(commands, c)
 	}

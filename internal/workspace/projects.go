@@ -20,6 +20,13 @@ func editRoles(value any, op string, id int, asSecondary bool) (map[string]any, 
 		secondary = append(secondary, id)
 	case "set":
 		primary = id
+	case "demote":
+		if primary == id {
+			primary = 0
+			secondary = append(secondary, id)
+		} else if !slices.Contains(secondary, id) {
+			return nil, fmt.Errorf("project %d is not primary", id)
+		}
 	case "remove":
 		if asSecondary {
 			secondary = slices.DeleteFunc(secondary, func(n int) bool { return n == id })
@@ -33,13 +40,23 @@ func editRoles(value any, op string, id int, asSecondary bool) (map[string]any, 
 }
 
 func (w *Workspace) projectChanges(s Scope, op string, id int, asSecondary bool) ([]Task, error) {
+	var parents map[string]bool
+	if op == "demote" {
+		parents = w.projectParents()
+	}
 	var rows = []Task{}
 	updates := map[string]any{}
 	for _, k := range keys(s.Selected) {
+		if s.tree != "" && projectRecord(k) {
+			continue
+		}
 		d := w.Docs[k]
 		if text(d.Task["key"]) == "" {
 			s.Skipped[k] = "unpublished draft"
 			continue
+		}
+		if parents[k] {
+			return nil, fmt.Errorf("%s: cannot demote primary project on a task with children", k)
 		}
 		current := w.Records[k].Task["projects"]
 		local := d.Task["projects"]
@@ -72,6 +89,20 @@ func (w *Workspace) projectChanges(s Scope, op string, id int, asSecondary bool)
 	return rows, nil
 }
 
+func (w *Workspace) projectParents() map[string]bool {
+	parents := map[string]bool{}
+	for _, d := range w.Docs {
+		parents[w.ID(text(d.Task["parent"]))] = true
+	}
+	for k, r := range w.Records {
+		parents[text(r.Task["parent"])] = true
+		if len(r.Children) > 0 {
+			parents[k] = true
+		}
+	}
+	return parents
+}
+
 func roleText(value any) string {
 	if value == nil {
 		return "unknown"
@@ -85,14 +116,21 @@ func roleText(value any) string {
 }
 func projectCommand(asJSON *bool) *cobra.Command {
 	project := &cobra.Command{Use: "project", Short: "Inspect or locally edit project membership"}
-	for _, op := range []string{"list", "add", "remove", "set"} {
+	short := map[string]string{
+		"list":   "Compare snapshot and local roles",
+		"add":    "Add a secondary project with --secondary",
+		"remove": "Remove the matching primary or secondary project",
+		"set":    "Replace the primary project",
+		"demote": "Move the primary project to secondary membership",
+	}
+	for _, op := range keys(short) {
 		use := op + " <task>"
 		n := 1
 		if op != "list" {
 			use += " <project>"
 			n++
 		}
-		c := &cobra.Command{Use: use, Short: map[string]string{"list": "Compare snapshot and local roles", "add": "Add a secondary project with --secondary", "remove": "Remove the matching primary or secondary project", "set": "Replace the primary project"}[op], Args: cobra.ExactArgs(n)}
+		c := &cobra.Command{Use: use, Short: short[op], Args: cobra.ExactArgs(n)}
 		c.Flags().Bool("tree", false, "Include the task and descendants")
 		c.Flags().Bool("skip-unavailable", false, "Skip inaccessible branches with --tree")
 		if op == "set" || op == "remove" {

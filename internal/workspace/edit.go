@@ -45,6 +45,11 @@ func (w *Workspace) Edit(op, key string, fields Task) error {
 	}
 	for f, v := range fields {
 		switch f {
+		case "as_project":
+			if v == false {
+				delete(d.Task, f)
+				continue
+			}
 		case "parent":
 			if text(v) == "" {
 				if d.Task["key"] != nil {
@@ -115,7 +120,7 @@ func rank(d *Document) int { n, _ := strconv.Atoi(text(d.Task["importance"])); r
 func (w *Workspace) Move(key, position, target string) error {
 	key = w.ID(key)
 	target = w.ID(target)
-	if w.Docs[key] == nil || w.closed(key) {
+	if w.Docs[key] == nil || w.closed(key) || w.personal(key) {
 		return fmt.Errorf("expected active task")
 	}
 	var group []string

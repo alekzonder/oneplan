@@ -19,6 +19,7 @@ type ref struct {
 }
 type issue struct {
 	Key, Summary, Description, ResolvedAt string
+	StatusStartTime                       string
 	Resolution                            ref
 	Version                               json.Number
 	Status, Type, Priority, Parent        ref
@@ -198,10 +199,24 @@ func readProjects(data json.RawMessage) (map[string]any, error) {
 		}
 		secondary = append(secondary, id)
 	}
-	if fields["primary"] == nil && len(secondary) > 0 {
+	if fields != nil && fields["primary"] == nil {
 		return nil, fmt.Errorf("missing primary project")
 	}
 	return module.ProjectRoles(primary, secondary), nil
+}
+
+func projectStatus(value any) string {
+	if fields, ok := value.(map[string]any); ok {
+		if key, _ := fields["key"].(string); key != "" {
+			return key
+		}
+		value = fields["id"]
+	}
+	switch value.(type) {
+	case string, float64:
+		return module.Text(value)
+	}
+	return ""
 }
 
 func (c *client) record(k string, i issue, me ref, cards map[string]issue) (module.Record, error) {
@@ -210,6 +225,7 @@ func (c *client) record(k string, i issue, me ref, cards map[string]issue) (modu
 		var p struct {
 			projectRef
 			Name       string
+			Status     any
 			Importance any
 			Version    json.Number
 		}
@@ -220,6 +236,9 @@ func (c *client) record(k string, i issue, me ref, cards map[string]issue) (modu
 			return r, fmt.Errorf("unexpected project ID")
 		}
 		r.Task = module.Task{"key": k, "type": "project", "title": p.Name}
+		if status := projectStatus(p.Status); status != "" {
+			r.Task["status"] = status
+		}
 		if p.Importance != nil {
 			r.Task["importance"] = p.Importance
 		}
@@ -236,6 +255,9 @@ func (c *client) record(k string, i issue, me ref, cards map[string]issue) (modu
 	}
 	r.Version = i.Version.String()
 	r.Task = module.Task{"key": k, "title": i.Summary, "description": i.Description, "type": i.Type.Key, "priority": i.Priority.Key, "status": i.Status.Key}
+	if started, ok := trackerTime(i.StatusStartTime); ok {
+		r.Task["status_start_time"] = started.Format(time.RFC3339Nano)
+	}
 	if i.Importance != nil {
 		r.Task["importance"] = i.Importance
 	}
@@ -335,10 +357,16 @@ func applyState(r *module.Record, i issue, state string) {
 	case "cancelled", "canceled", "wontfix", "duplicate", "invalid":
 		r.State = "cancelled"
 	}
+	if t, ok := trackerTime(i.ResolvedAt); ok {
+		r.CompletedAt = t.UTC().Format(time.RFC3339Nano)
+	}
+}
+
+func trackerTime(value string) (time.Time, bool) {
 	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05-0700"} {
-		if t, err := time.Parse(layout, i.ResolvedAt); err == nil {
-			r.CompletedAt = t.UTC().Format(time.RFC3339Nano)
-			break
+		if t, err := time.Parse(layout, value); err == nil {
+			return t, true
 		}
 	}
+	return time.Time{}, false
 }

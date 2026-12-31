@@ -35,12 +35,15 @@ func (w *Workspace) Scope(args []string, tree string, skip bool) (Scope, error) 
 	}
 	s.branch = map[string]bool{}
 	local, remote := map[string][]string{}, map[string][]string{}
-	for k, d := range w.Docs {
-		p := w.ID(text(d.Task["parent"]))
+	for k := range w.Docs {
+		p := w.layoutParent(k)
 		local[p] = append(local[p], k)
 	}
 	for k, r := range w.Records {
 		p := text(r.Task["parent"])
+		if p == "" && projectRecord(w.groupFor(k, r.Task)) {
+			p = w.groupFor(k, r.Task)
+		}
 		remote[p] = append(remote[p], k)
 		remote[k] = append(remote[k], r.Children...)
 	}
