@@ -72,7 +72,7 @@ func (w *Workspace) Prepare(c Caller, s Scope) Batch {
 	}
 	for _, k := range keys(s.Selected) {
 		d := w.Docs[k]
-		if text(d.Task["key"]) == "" {
+		if projectRecord(k) || text(d.Task["key"]) == "" {
 			continue
 		}
 		changes := w.changes(k)
@@ -268,7 +268,7 @@ func (w *Workspace) checkRecords(b Batch, fresh module.Response) error {
 		}
 	}
 	for g := range groups {
-		if !equal(members(w.Records, g), members(fresh.Records, g)) {
+		if !equal(w.members(w.Records, g), w.members(fresh.Records, g)) {
 			return ErrDrift
 		}
 	}

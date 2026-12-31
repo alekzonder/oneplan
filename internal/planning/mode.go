@@ -12,8 +12,9 @@ import (
 )
 
 type Config struct {
-	PublishedOnly bool `yaml:"published_only,omitempty"`
-	Project       int  `yaml:"project,omitempty"`
+	PersonalProject int  `yaml:"personal_project,omitempty"`
+	PublishedOnly   bool `yaml:"published_only,omitempty"`
+	Project         int  `yaml:"project,omitempty"`
 }
 
 func ParseProject(s string) (int, error) {
@@ -35,12 +36,16 @@ func (c *Config) UnmarshalYAML(node *yaml.Node) error {
 			if err := v.Decode(&c.PublishedOnly); err != nil {
 				return err
 			}
-		case "project":
+		case "project", "personal_project":
 			id, err := ParseProject(v.Value)
 			if err != nil {
 				return err
 			}
-			c.Project = id
+			if k == "project" {
+				c.Project = id
+			} else {
+				c.PersonalProject = id
+			}
 		default:
 			return fmt.Errorf("unknown planning option %q", k)
 		}
@@ -51,13 +56,13 @@ func (c *Config) UnmarshalYAML(node *yaml.Node) error {
 func (v *View) mode(cmd *cobra.Command) error {
 	f := cmd.Flags()
 	if f.Lookup("published") == nil {
-		v.Config = Config{}
+		v.Config = Config{PersonalProject: v.Config.PersonalProject}
 		return nil
 	}
 	all, _ := f.GetBool("all")
 	published, _ := f.GetBool("published")
-	if all || published || f.Changed("project") {
-		v.Config = Config{PublishedOnly: published}
+	if (all && cmd.Name() != "list") || published || f.Changed("project") {
+		v.Config = Config{PublishedOnly: published, PersonalProject: v.Config.PersonalProject}
 	}
 	if f.Changed("project") {
 		s, _ := f.GetString("project")

@@ -30,17 +30,25 @@ func (w *Workspace) closed(k string) bool {
 	return d.Task["status"] == "done" || d.Task["status"] == "cancelled"
 }
 func (w *Workspace) group(k string) string {
-	t := w.Docs[k].Task
-	if p := w.ID(text(t["parent"])); p != "" {
-		return p
-	}
-	if t["type"] == "project" {
-		return "projects"
-	}
-	return "tasks"
+	return w.groupFor(k, w.Docs[k].Task)
 }
 func (w *Workspace) byPosition(a, b string) int {
 	x, y := w.Docs[a], w.Docs[b]
+	if rank(x) == 0 && rank(y) > 0 {
+		return 1
+	}
+	if rank(y) == 0 && rank(x) > 0 {
+		return -1
+	}
+	if rank(x) == 0 && (projectRecord(a) || projectRecord(b)) {
+		if projectRecord(a) != projectRecord(b) {
+			if projectRecord(a) {
+				return 1
+			}
+			return -1
+		}
+		return cmp.Compare(a, b)
+	}
 	return cmp.Or(cmp.Compare(rank(x), rank(y)), cmp.Compare(text(x.Task["id"]), text(y.Task["id"])))
 }
 func previous(d *Document) int {
@@ -55,12 +63,18 @@ func previous(d *Document) int {
 func (w *Workspace) prepare(k string, now time.Time) error {
 	d := w.Docs[k]
 	t := d.Task
+	if err := validateProject(k, t); err != nil {
+		return err
+	}
 	title := strings.TrimSpace(text(t["title"]))
 	if title == "" {
 		return fmt.Errorf("missing title")
 	}
 	if t["slug"] == nil {
 		t["slug"] = normalizeSlug(title)
+		if projectRecord(k) && t["slug"] == "" {
+			t["slug"] = normalizeSlug(k)
+		}
 	}
 	if !slugFormat.MatchString(text(t["slug"])) || len(text(t["slug"])) > 160 {
 		return fmt.Errorf("provide a short kebab-case slug with --slug")
@@ -86,10 +100,10 @@ func (w *Workspace) prepare(k string, now time.Time) error {
 	} else if r, ok := w.Records[k]; ok && !equal(t["status"], r.Task["status"]) {
 		w.issues[k] = "status is managed externally"
 	}
-	if t["planning_status"] == nil {
+	if t["planning_status"] == nil && !projectRecord(k) {
 		t["planning_status"] = "draft"
 	}
-	if t["type"] == "project" {
+	if t["type"] == "project" || t["as_project"] == true {
 		w.expanded[k] = true
 	}
 	if w.closed(k) {
@@ -176,8 +190,8 @@ func (w *Workspace) order(group []string) error {
 	for _, k := range group {
 		d := w.Docs[k]
 		n := rank(d)
-		changed := w.explicit[k] || n > 0 && previous(d) > 0 && previous(d) != n
-		if changed && d.original != nil {
+		changed := w.explicit[k] || n > 0 && (previous(d) > 0 || projectRecord(k)) && previous(d) != n
+		if changed && d.original != nil && !projectRecord(k) {
 			explicit = true
 		}
 		if n > 0 && (changed || k == w.created) {
@@ -186,15 +200,7 @@ func (w *Workspace) order(group []string) error {
 			rest = append(rest, k)
 		}
 	}
-	slices.SortFunc(rest, func(a, b string) int {
-		if rank(w.Docs[a]) == 0 && rank(w.Docs[b]) > 0 {
-			return 1
-		}
-		if rank(w.Docs[b]) == 0 && rank(w.Docs[a]) > 0 {
-			return -1
-		}
-		return w.byPosition(a, b)
-	})
+	slices.SortFunc(rest, w.byPosition)
 	slices.SortFunc(moves, func(a, b string) int {
 		return cmp.Or(cmp.Compare(rank(w.Docs[a]), rank(w.Docs[b])), cmp.Compare(previous(w.Docs[a]), previous(w.Docs[b])), w.byPosition(a, b))
 	})
@@ -210,9 +216,21 @@ func (w *Workspace) order(group []string) error {
 
 type siblings struct{ parent, year string }
 
+func (w *Workspace) projectMove(group []string) bool {
+	for _, k := range group {
+		if w.explicit[k] || projectRecord(k) && rank(w.Docs[k]) > 0 && rank(w.Docs[k]) != previous(w.Docs[k]) {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *Workspace) number() (map[string]string, error) {
 	groups := map[siblings][]string{}
 	for k, d := range w.Docs {
+		if w.personal(k) {
+			continue
+		}
 		g := siblings{parent: w.group(k)}
 		if w.closed(k) {
 			g.year = text(d.Task["completed_at"])[:4]
@@ -231,8 +249,13 @@ func (w *Workspace) number() (map[string]string, error) {
 				return cmp.Or(cmp.Compare(text(x["completed_at"]), text(y["completed_at"])), cmp.Compare(text(x["id"]), text(y["id"])))
 			})
 		}
+		assignProjects := g.parent == "projects" && w.projectMove(group)
 		width := max(4, len(strconv.Itoa(len(group))))
 		for i, k := range group {
+			if projectRecord(k) && rank(w.Docs[k]) == 0 && !assignProjects {
+				numbers[k] = ""
+				continue
+			}
 			w.Docs[k].Task["importance"] = i + 1
 			numbers[k] = fmt.Sprintf("%0*d-", width, i+1)
 		}
@@ -241,6 +264,9 @@ func (w *Workspace) number() (map[string]string, error) {
 }
 func (w *Workspace) target(k string, numbers map[string]string) string {
 	d := w.Docs[k]
+	if w.personal(k) {
+		return d.Path
+	}
 	year := ""
 	if w.closed(k) {
 		year = text(d.Task["completed_at"])[:4]
@@ -259,8 +285,8 @@ func (w *Workspace) target(k string, numbers map[string]string) string {
 			name = numbers[k] + name
 		}
 		parts = append(parts, name)
-		p := w.ID(text(t["parent"]))
-		if year == "" && w.Missing[p] != "" {
+		p := w.layoutParent(k)
+		if year == "" && w.Missing[p] != "" && !projectRecord(p) {
 			segment := url.PathEscape(p)
 			if strings.EqualFold(segment, "docs") {
 				segment = "%64" + segment[1:]
@@ -269,7 +295,7 @@ func (w *Workspace) target(k string, numbers map[string]string) string {
 			break
 		}
 		if p == "" || w.Docs[p] == nil {
-			if t["type"] == "project" && p == "" {
+			if w.group(k) == "projects" && p == "" {
 				parts = append(parts, "projects")
 			} else {
 				parts = append(parts, "tasks")

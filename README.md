@@ -108,6 +108,13 @@ New imports start with `planning_status: unknown`. Your assessment stays
 local. When you want to create a Tracker issue from the draft, run
 `oneplan publish <id>`.
 
+## See the whole plan
+
+Use `oneplan list --roots` for working projects and standalone branches.
+Move a Tracker project with `oneplan move project:20 --first`. The order
+lives in Markdown and also applies to `oneplan ready --published`.
+To group a branch under its own root, run `oneplan update SHOP-42 --as-project`.
+
 ## Work on a project
 
 ```sh

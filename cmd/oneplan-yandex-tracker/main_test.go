@@ -37,11 +37,11 @@ func TestPull(t *testing.T) {
 			fmt.Fprint(w, `[{"id":1,"key":"open","type":"new"},{"key":"done","type":"done"}]`)
 		case "/issues/_search":
 			w.Header().Set("X-Total-Pages", "2")
-			fmt.Fprintf(w, `[{"key":"X-%s","version":1,"summary":"test","status":{"key":"open"},"assignee":{"id":"12"}}]`, r.URL.Query().Get("page"))
+			fmt.Fprintf(w, `[{"key":"X-%s","version":1,"summary":"test","statusStartTime":"2024-01-02T03:04:05","updatedAt":"2024-01-02T03:04:05Z","status":{"key":"open"},"assignee":{"id":"12"}}]`, r.URL.Query().Get("page"))
 		case "/issues/X-1/links":
 			fmt.Fprint(w, `[{"id":"7","type":{"id":"dependent","inward":"depends on"},"direction":"inward","object":{"key":"X-3"}},{"id":"9","type":{"id":"dependent"},"direction":"outward","object":{"key":"X-4"}}]`)
 		case "/issues/X-3":
-			fmt.Fprint(w, `{"key":"X-3","summary":"ctx","resolvedAt":"2024-01-01T01:00:00.000+0300","version":2,"status":{"key":"done"},"parent":{"key":"X-1"},"project":{"primary":{"id":"4"}}}`)
+			fmt.Fprint(w, `{"key":"X-3","summary":"ctx","statusStartTime":"2024-01-01T01:00:00.123+0300","resolvedAt":"2024-01-01T01:00:00.000+0300","version":2,"status":{"key":"done"},"parent":{"key":"X-1"},"project":{"primary":{"id":"4"}}}`)
 		case "/issues/X-2/links", "/issues/X-3/links":
 			fmt.Fprint(w, "[]")
 		case "/projects/4":
@@ -60,6 +60,9 @@ func TestPull(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, b, ctx := res.Records["X-1"], res.Records["X-2"], res.Records["X-3"]
+	if ctx.Task["status_start_time"] != "2024-01-01T01:00:00.123+03:00" || a.Task["status_start_time"] != nil || description.Fields["status_start_time"] != "" {
+		t.Fatal(ctx.Task, a.Task, description.Fields)
+	}
 	if ctx.CompletedAt != "2023-12-31T22:00:00Z" {
 		t.Fatal(ctx)
 	}
@@ -313,9 +316,13 @@ func TestProjectWrite(t *testing.T) {
 		{"remove", `{"primary":{"id":"10"},"secondary":[{"id":"20"},{"id":"42"}]}`, `{"primary":{"id":"10"},"secondary":[{"id":"42"}]}`, `{"project":{"secondary":[42]}}`, false, false},
 		{"promote", `{"primary":{"id":"42"},"secondary":[{"id":"10"}]}`, `{"primary":{"id":"10"},"secondary":[{"id":"42"}]}`, `{"project":{"primary":10,"secondary":[42]}}`, false, false},
 		{"cascade", "null", `{"primary":{"id":"10"}}`, "", true, true},
-		{"no primary", `{"primary":null,"secondary":[{"id":"20"}]}`, `{"primary":null,"secondary":[{"id":"42"}]}`, "", false, true},
+		{"first secondary", "null", `{"primary":null,"secondary":[{"id":"42"}]}`, `{"project":{"secondary":[42]}}`, false, false},
+		{"no primary", `{"primary":null,"secondary":[{"id":"20"}]}`, `{"primary":null,"secondary":[{"id":"42"}]}`, `{"project":{"secondary":[42]}}`, true, false},
+		{"last secondary", `{"primary":null,"secondary":[{"id":"20"}]}`, "null", `{"project":{"secondary":[]}}`, false, false},
+		{"demote", `{"primary":{"id":"10"},"secondary":[]}`, `{"primary":null,"secondary":[{"id":"10"}]}`, "", false, true},
 		{"clear primary", `{"primary":{"id":"10"},"secondary":[{"id":"20"}]}`, `{"primary":null,"secondary":[{"id":"20"}]}`, "", false, true},
-		{"clear all", `{"primary":{"id":"10"}}`, "null", "", false, true},
+		{"clear all", `{"primary":{"id":"10"},"secondary":[]}`, "null", "", false, true},
+		{"incomplete", `{"primary":null}`, `{"primary":null,"secondary":[{"id":"20"}]}`, "", false, true},
 		{"unknown", "", `{"primary":{"id":"10"}}`, "", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -359,7 +366,7 @@ func TestProjectWrite(t *testing.T) {
 			}
 			want, _ := readProjects([]byte(tc.want))
 			req := module.Request{Task: module.Task{"key": "X-1"}, Version: "1", Changes: module.Task{"projects": want}, Before: module.Task{"projects": before}}
-			if res, err := c.write(req, false); (err != nil) != tc.blocked || writes != 0 || (tc.blocked && tc.name != "unknown") != res.Rejected {
+			if res, err := c.write(req, false); (err != nil) != tc.blocked || writes != 0 || (tc.blocked && tc.name != "unknown" && tc.name != "incomplete") != res.Rejected {
 				t.Fatal(err, writes)
 			}
 			if _, err := c.write(req, true); (err != nil) != tc.blocked {
@@ -371,6 +378,10 @@ func TestProjectWrite(t *testing.T) {
 				}
 				return
 			}
+			if _, err := c.write(req, true); err == nil || writes != 1 {
+				t.Fatal("accepted stale repeat", err, writes)
+			}
+			req.Version, req.Before = "2", req.Changes
 			if _, err := c.write(req, true); err != nil || writes != 1 {
 				t.Fatal(err, writes)
 			}
@@ -431,10 +442,10 @@ func TestUnavailableRelations(t *testing.T) {
 				fmt.Fprint(w, "[]")
 			case "/issues/_search":
 				w.Header().Set("X-Total-Pages", "1")
-				fmt.Fprint(w, `[{"key":"X-1","summary":"test","version":1,"parent":{"key":"X-2"}}]`)
+				fmt.Fprint(w, `[{"key":"X-1","summary":"test","version":1,"parent":{"key":"X-2"},"project":{"primary":{"id":5}}}]`)
 			case "/issues/X-1/links":
 				fmt.Fprint(w, `[{"id":"12","type":{"id":"dependent"},"direction":"inward","object":{"key":"X-3"}},{"type":{"id":"subtask"},"direction":"outward","object":{"key":"X-4"}}]`)
-			case "/issues/X-2", "/issues/X-3", "/issues/X-4":
+			case "/issues/X-2", "/issues/X-3", "/issues/X-4", "/projects/5":
 				w.WriteHeader(code)
 			default:
 				t.Error(r.URL)
@@ -442,10 +453,10 @@ func TestUnavailableRelations(t *testing.T) {
 			}
 		})
 		res, err := c.read(true, nil)
-		if err != nil || res.Partial || len(res.Records) != 1 || len(res.Missing) != 3 {
+		if err != nil || res.Partial || len(res.Records) != 1 || len(res.Missing) != 4 {
 			t.Fatal(res, err)
 		}
-		for _, key := range []string{"X-2", "X-3", "X-4"} {
+		for _, key := range []string{"X-2", "X-3", "X-4", "project:5"} {
 			if res.Missing[key] != reason {
 				t.Error(key, res.Missing)
 			}
@@ -454,7 +465,7 @@ func TestUnavailableRelations(t *testing.T) {
 }
 
 func TestMalformedProjects(t *testing.T) {
-	for _, raw := range []string{`{"id":"12"}`, `{"primary":{}}`, `{"secondary":[{"id":"12"}]}`, `{"primary":{"id":"12"},"secondary":[{}]}`} {
+	for _, raw := range []string{`{}`, `{"secondary":[]}`, `{"id":"12"}`, `{"primary":{}}`, `{"secondary":[{"id":"12"}]}`, `{"primary":{"id":"12"},"secondary":[{}]}`} {
 		if _, err := readProjects([]byte(raw)); err == nil {
 			t.Error(raw)
 		}
@@ -675,5 +686,71 @@ func TestInvalidStatusRefresh(t *testing.T) {
 				t.Fatal(res, err)
 			}
 		})
+	}
+}
+
+func TestProjectStatus(t *testing.T) {
+	for raw, want := range map[string]any{`"active"`: "active", `{"key":"planned","id":4}`: "planned", `{"id":"done"}`: "done", `{"id":7}`: "7", `null`: nil, `{"display":"Unknown"}`: nil} {
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method + " " + r.URL.Path {
+			case "GET /myself":
+				fmt.Fprint(w, "{}")
+			case "GET /projects/4":
+				fmt.Fprintf(w, `{"id":4,"name":"test","status":%s,"importance":12}`, raw)
+			default:
+				t.Error(r.Method, r.URL)
+			}
+		})
+		res, err := c.read(false, []string{"project:4"})
+		task := res.Records["project:4"].Task
+		if err != nil || task["status"] != want || task["importance"] != 12.0 {
+			t.Error(raw, task, err)
+		}
+	}
+}
+
+func TestSecondaryReadback(t *testing.T) {
+	for _, after := range []string{`{"primary":{"id":3},"secondary":[{"id":5}]}`, `{"secondary":[{"id":5}]}`, `null`} {
+		project := "null"
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method + " " + r.URL.Path {
+			case "GET /v3/issues/X-1":
+				fmt.Fprintf(w, `{"key":"X-1","version":1,"summary":"test","project":%s}`, project)
+			case "GET /v3/issues/X-1/links":
+				fmt.Fprint(w, "[]")
+			case "PATCH /v3/issues/X-1":
+				project = after
+				fmt.Fprint(w, `{"key":"X-1"}`)
+			default:
+				t.Error(r.Method, r.URL)
+			}
+		})
+		c.base += "/v3"
+		req := module.Request{Task: module.Task{"key": "X-1"}, Version: "1", Before: module.Task{"projects": module.ProjectRoles(0, nil)}, Changes: module.Task{"projects": module.ProjectRoles(0, []int{5})}}
+		if res, err := c.write(req, true); err == nil || res.Rejected || !strings.Contains(err.Error(), "project") {
+			t.Error(after, res, err)
+		}
+	}
+}
+
+func TestProjectFailure(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /myself":
+			fmt.Fprint(w, "{}")
+		case "GET /projects/4":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case "GET /fields/importance":
+			fmt.Fprint(w, `{"id":"importance"}`)
+		default:
+			t.Error(r.Method, r.URL)
+		}
+	})
+	if res, err := c.read(false, []string{"project:4"}); err == nil || !res.Partial {
+		t.Error(res, err)
+	}
+	req := module.Request{Task: module.Task{"key": "project:4"}, Version: "1", Changes: module.Task{"importance": 20}}
+	if _, err := c.write(req, true); err == nil {
+		t.Error("accepted a project importance write")
 	}
 }

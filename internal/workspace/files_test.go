@@ -45,7 +45,7 @@ func TestInitAndDiscovery(t *testing.T) {
 		t.Fatal(string(data), err)
 	}
 	putFile(t, ".vscode/settings.json", "// custom")
-	putFile(t, "oneplan.yaml", "custom")
+	putFile(t, "oneplan.yaml", "module: custom")
 	putFile(t, "projects/nested/docs/notes.md", "text")
 	putFile(t, "ideas/free.md", "No YAML here")
 	t.Chdir("projects/nested")
@@ -58,7 +58,7 @@ func TestInitAndDiscovery(t *testing.T) {
 	}
 	t.Chdir(dir)
 	expectFile(t, ".gitignore", "vendor/\n/.oneplan/\n")
-	expectFile(t, "oneplan.yaml", "custom")
+	expectFile(t, "oneplan.yaml", "module: custom")
 	expectFile(t, ".vscode/settings.json", "// custom")
 	expectFile(t, "projects/nested/docs/notes.md", "text")
 	for _, path := range []string{"tasks", "projects", "ideas", "completed", cacheDir, stateDir} {

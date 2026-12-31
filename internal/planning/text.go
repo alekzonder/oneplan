@@ -21,15 +21,12 @@ func (v View) reference(k string) row {
 func (v View) location(item row) string {
 	var names []string
 	seen := map[string]bool{item.Key: true}
-	k := item.Parent
-	if k == "" {
-		k = projectKey(v.task(item.Key))
-	}
+	k := v.branchParent(item.Key, v.task(item.Key))
 	for k != "" && !seen[k] {
 		seen[k] = true
 		p := v.reference(k)
 		names = append(names, cmp.Or(strings.Join(strings.Fields(p.Title), " "), k))
-		k = p.Parent
+		k = v.branchParent(k, v.task(k))
 	}
 	slices.Reverse(names)
 	return strings.Join(names, " / ")
@@ -93,6 +90,13 @@ func (v View) print(w io.Writer, name string, out report, opts options) error {
 	return nil
 }
 
+func (item row) displayState() string {
+	if status := module.Text(item.Status); status != "" && status != item.State && (item.State == "in_progress" || strings.HasPrefix(item.Key, "project:")) {
+		return status
+	}
+	return item.State
+}
+
 func printTree(w io.Writer, items []row, reverse bool) {
 	if len(items) == 0 {
 		fmt.Fprintln(w, "No tasks.")
@@ -122,7 +126,7 @@ func printTree(w io.Writer, items []row, reverse bool) {
 			}
 		}
 		prefixes = append(prefixes[:d+1], prefix+indent)
-		state := cmp.Or(item.State, "unknown")
+		state := cmp.Or(item.displayState(), "unknown")
 		if item.Context {
 			state += " · context"
 		}
@@ -182,7 +186,7 @@ func (v View) printBlocked(w io.Writer, items []row) {
 	}
 	fmt.Fprintln(w, "Outside the queue")
 	for _, item := range other {
-		state := strings.ReplaceAll(item.State, "_", " ")
+		state := strings.ReplaceAll(item.displayState(), "_", " ")
 		if state == "open" {
 			state = "parent"
 		}
@@ -241,7 +245,11 @@ func (v View) printDecision(w io.Writer, item row) {
 	if len(item.Path) > 0 {
 		var parts []string
 		for _, n := range item.Path {
-			parts = append(parts, strconv.Itoa(n))
+			if n == 0 {
+				parts = append(parts, "unassigned")
+			} else {
+				parts = append(parts, strconv.Itoa(n))
+			}
 		}
 		fmt.Fprintln(w, "  Position:", strings.Join(parts, " / "))
 	}

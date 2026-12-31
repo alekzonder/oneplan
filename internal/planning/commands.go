@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/alekzonder/oneplan/pkg/module"
 	"github.com/spf13/cobra"
@@ -26,6 +27,9 @@ type report struct {
 }
 
 type options struct {
+	status                           string
+	before                           time.Time
+	projects, roots                  bool
 	tracker, reverse, all, completed bool
 	depth, limit                     int
 }
@@ -52,6 +56,13 @@ func Commands(load func(name string) (View, error), jsonOutput *bool) []*cobra.C
 			if opts.limit < 0 || (opts.depth < 0 && cmd.Flags().Changed("depth")) {
 				return fmt.Errorf("limit and depth must be nonnegative")
 			}
+			if cmd.Flags().Changed("status-age-over") {
+				age, _ := cmd.Flags().GetDuration("status-age-over")
+				if age < 0 {
+					return fmt.Errorf("status age must be nonnegative")
+				}
+				opts.before = time.Now().Add(-age)
+			}
 			key := strings.Join(args, "")
 			if resolved := v.Aliases[key]; resolved != "" {
 				key = resolved
@@ -69,7 +80,7 @@ func Commands(load func(name string) (View, error), jsonOutput *bool) []*cobra.C
 			} else {
 				switch name {
 				case "list":
-					return result.list(out, v.Local)
+					return result.list(out)
 				case "graph":
 					result.printGraph(out)
 				case "check":
@@ -86,9 +97,14 @@ func Commands(load func(name string) (View, error), jsonOutput *bool) []*cobra.C
 		return c
 	}
 	list := command("list", "List active tasks and drafts")
+	list.Flags().StringVar(&opts.status, "status", "", "Filter by exact external status key")
+	list.Flags().Duration("status-age-over", 0, "Time in the current status strictly exceeds this duration (e.g. 24h)")
 	list.Flags().BoolVar(&opts.completed, "completed", false, "Show completed and cancelled tasks only")
 	list.Flags().BoolVar(&opts.all, "all", false, "Include completed and cancelled tasks")
 	list.MarkFlagsMutuallyExclusive("completed", "all")
+	list.Flags().BoolVar(&opts.projects, "projects", false, "Show working projects only")
+	list.Flags().BoolVar(&opts.roots, "roots", false, "Show working projects and standalone roots")
+	list.MarkFlagsMutuallyExclusive("projects", "roots")
 	tree := command("tree [task]", "Show the task hierarchy")
 	tree.Flags().BoolVar(&opts.tracker, "tracker", false, "Use the saved snapshot only")
 	tree.Flags().IntVar(&opts.depth, "depth", -1, "Maximum hierarchy depth, counting the root as zero")
@@ -110,13 +126,15 @@ func Commands(load func(name string) (View, error), jsonOutput *bool) []*cobra.C
 		command("explain <task>", "Explain readiness and priority"),
 	}
 	for _, cmd := range commands {
-		if slices.Contains([]string{"ready", "blocked", "graph", "explain"}, cmd.Name()) {
+		if slices.Contains([]string{"list", "ready", "blocked", "graph", "explain"}, cmd.Name()) {
 			f := cmd.Flags()
 			f.Bool("published", false, "Use the saved selection without drafts")
-			f.Bool("all", false, "Use local tasks including drafts")
 			f.String("project", "", "Use published members of this project")
-			cmd.MarkFlagsMutuallyExclusive("all", "published")
-			cmd.MarkFlagsMutuallyExclusive("all", "project")
+			if cmd != list {
+				f.Bool("all", false, "Use local tasks including drafts")
+				cmd.MarkFlagsMutuallyExclusive("all", "published")
+				cmd.MarkFlagsMutuallyExclusive("all", "project")
+			}
 		}
 	}
 	return commands
@@ -139,9 +157,13 @@ func (v View) merged(tracker bool) map[string]module.Task {
 func (v View) query(name, key string, opts options) (report, error) {
 	out := report{Snapshot: v.Time, Tasks: []row{}}
 	tasks := v.merged(opts.tracker || v.published())
-	v.positions = v.externalPositions(tasks)
+	if opts.tracker {
+		v.Config.PublishedOnly = true
+	}
+	v.branches = v.rankedBranches(tasks)
+	v.positions = v.externalPositions()
 	parents := v.children()
-	if slices.Contains([]string{"ready", "blocked", "list", "show"}, name) {
+	if slices.Contains([]string{"ready", "blocked", "show"}, name) {
 		tasks = v.Local
 	}
 	if name == "explain" && (v.Local[key] != nil || v.Remote[key].Task != nil || v.Missing[key] != "") {
@@ -163,8 +185,12 @@ func (v View) query(name, key string, opts options) (report, error) {
 			return out, nil
 		}
 	case "overview":
-		out.Counts = map[string]int{"total": len(v.Local)}
-		for _, l := range v.Local {
+		out.Counts = map[string]int{"total": 0}
+		for k, l := range v.Local {
+			if strings.HasPrefix(k, "project:") {
+				continue
+			}
+			out.Counts["total"]++
 			out.Counts[module.Text(l["planning_status"])]++
 		}
 		return out, nil
@@ -188,16 +214,22 @@ func (v View) rows(name, key string, opts options, tasks map[string]module.Task,
 		if key != "" && k != key {
 			continue
 		}
+		if strings.HasPrefix(k, "project:") && name != "show" && name != "list" {
+			continue
+		}
 		item := v.assess(k, parents)
 		switch name {
 		case "list":
+			if !v.listed(item, opts) {
+				continue
+			}
 			if !opts.all && v.archived(item) != opts.completed {
 				continue
 			}
 		case "show":
 			item.Task = tasks[k]
 		case "check":
-			if strings.HasPrefix(k, "project:") || !v.needsReview(&item) {
+			if !v.needsReview(&item) {
 				continue
 			}
 		case "ready", "blocked":
@@ -208,6 +240,28 @@ func (v View) rows(name, key string, opts options, tasks map[string]module.Task,
 		rows = append(rows, item)
 	}
 	return rows
+}
+
+func (r row) enteredBefore(cutoff time.Time) bool {
+	started, err := time.Parse(time.RFC3339Nano, module.Text(r.StatusStartTime))
+	return err == nil && started.Before(cutoff)
+}
+
+func (v View) listed(item row, opts options) bool {
+	if opts.status != "" && module.Text(item.Status) != opts.status || !opts.before.IsZero() && !item.enteredBefore(opts.before) {
+		return false
+	}
+	k := item.Key
+	if strings.HasPrefix(k, "project:") {
+		return (opts.projects || opts.roots) && v.branches[k] && (v.Config.Project == 0 || k == fmt.Sprint("project:", v.Config.Project))
+	}
+	if v.Local[k] == nil || item.Context {
+		return false
+	}
+	if opts.projects || opts.roots {
+		return item.Parent == "" && (v.projectRoot(k) || opts.roots && item.Standalone)
+	}
+	return true
 }
 
 func (v View) archived(item row) bool {
@@ -250,34 +304,25 @@ func (v View) needsReview(item *row) bool {
 func (v View) tree(tasks map[string]module.Task, key string, dependencies bool, opts options) []row {
 	children := map[string][]string{}
 	keys := slices.Sorted(maps.Keys(tasks))
+	ranks := map[string]row{}
+	parents := v.children()
 	for _, k := range keys {
+		item := v.assess(k, parents)
+		ranks[k] = item
 		if opts.reverse {
-			item := row{Key: k}
-			v.blockers(&item)
 			for _, dep := range item.Depends {
 				children[dep] = append(children[dep], k)
 			}
 			continue
 		}
-		p := parent(tasks[k])
-		if p == "" {
-			p = projectKey(tasks[k])
-		}
+		p := v.branchParent(k, tasks[k])
 		if tasks[p] == nil {
 			p = ""
 		}
 		children[p] = append(children[p], k)
 	}
-	if !opts.tracker {
-		ranks := map[string]row{}
-		for _, k := range keys {
-			r := row{Key: k, ID: module.Text(tasks[k]["id"])}
-			v.rank(&r)
-			ranks[k] = r
-		}
-		for _, siblings := range children {
-			slices.SortFunc(siblings, func(a, b string) int { return compare(ranks[a], ranks[b]) })
-		}
+	for _, siblings := range children {
+		slices.SortFunc(siblings, func(a, b string) int { return compare(ranks[a], ranks[b]) })
 	}
 	seen := map[string]bool{}
 	rows := []row{}
@@ -287,16 +332,21 @@ func (v View) tree(tasks map[string]module.Task, key string, dependencies bool, 
 			return
 		}
 		seen[k] = true
-		task := tasks[k]
+		if strings.HasPrefix(k, "project:") && !v.branches[k] {
+			return
+		}
+		item, ok := ranks[k]
+		if !ok {
+			item = v.assess(k, parents)
+		}
+		item.Depth = depth
 		r := v.Remote[k]
-		item := row{ID: module.Text(v.Local[k]["id"]), Key: k, Depth: depth, Parent: parent(task), Title: module.Text(task["title"]), State: r.State, draft: v.draft(k), Context: !r.Selected && !r.Descendant && (opts.tracker || v.Local[k] == nil)}
-		if !opts.tracker {
-			item.Planning = module.Text(task["planning_status"])
-			item.State = v.execution(k)
+		item.Context = !r.Selected && !r.Descendant && (opts.tracker || v.Local[k] == nil)
+		if opts.tracker {
+			item.Planning = ""
 		}
 		next := children[k]
 		if dependencies && !opts.reverse {
-			v.blockers(&item)
 			next = item.Depends
 		}
 		if opts.depth < 0 || depth <= opts.depth {
@@ -319,7 +369,7 @@ func (v View) tree(tasks map[string]module.Task, key string, dependencies bool, 
 	return rows
 }
 
-func (out report) list(w io.Writer, tasks map[string]module.Task) error {
+func (out report) list(w io.Writer) error {
 	if len(out.Tasks) == 0 {
 		_, err := fmt.Fprintln(w, "No tasks.")
 		return err
@@ -327,15 +377,18 @@ func (out report) list(w io.Writer, tasks map[string]module.Task) error {
 	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(table, "ID\tKEY\tSTATUS\tPLANNING\tIMPORTANCE\tTITLE")
 	for _, item := range out.Tasks {
-		t := tasks[item.Key]
-		key, rank := module.Text(t["key"]), module.Text(t["importance"])
-		if key == "" {
+		key, rank := item.Key, "-"
+		if item.Importance != nil {
+			rank = fmt.Sprint(*item.Importance)
+		}
+		if strings.HasPrefix(item.Key, "project:") && rank == "-" {
+			rank = "unassigned"
+		}
+		if item.draft {
 			key = "-"
 		}
-		if rank == "" {
-			rank = "-"
-		}
-		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", item.ID, key, item.State, item.Planning, rank, strings.Join(strings.Fields(item.Title), " "))
+
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", item.ID, key, item.displayState(), item.Planning, rank, strings.Join(strings.Fields(item.Title), " "))
 	}
 	return table.Flush()
 }

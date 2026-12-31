@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/alekzonder/oneplan/pkg/module"
 )
@@ -33,6 +34,7 @@ type View struct {
 	Missing          map[string]string
 	Order            *module.Order
 	positions        map[string]int
+	branches         map[string]bool
 	Layout           map[string]Change
 	Aliases          map[string]string
 	Local            map[string]module.Task
@@ -42,7 +44,21 @@ type View struct {
 	Time             string
 }
 
+type projectRef struct {
+	Status     any    `json:"status"`
+	ID         string `json:"id,omitempty"`
+	Key        string `json:"key,omitempty"`
+	Title      string `json:"title"`
+	Importance *int   `json:"importance"`
+}
+
 type row struct {
+	Status          any         `json:"status"`
+	StatusStartTime any         `json:"status_start_time"`
+	Importance      *int        `json:"importance"`
+	WorkingProject  *projectRef `json:"working_project"`
+	Standalone      bool        `json:"standalone"`
+
 	draft            bool
 	waits            map[int]string
 	issues           []string
@@ -53,10 +69,10 @@ type row struct {
 	Planning         string         `json:"planning_status,omitempty"`
 	Context          bool           `json:"context,omitempty"`
 	Ready            bool           `json:"ready"`
-	Path             []int          `json:"path,omitempty"`
+	Path             []int          `json:"path"`
 	Projects         map[string]any `json:"projects,omitempty"`
 	AncestorProjects []int          `json:"ancestor_projects"`
-	Reasons          []string       `json:"reasons,omitempty"`
+	Reasons          []string       `json:"reasons"`
 	Warnings         []string       `json:"warnings,omitempty"`
 	Depends          []string       `json:"depends_on,omitempty"`
 	Parent           string         `json:"parent,omitempty"`
@@ -74,11 +90,20 @@ func (r row) MarshalJSON() ([]byte, error) {
 	if !r.draft {
 		key = &r.Key
 	}
+	var path []*int
+	for i, n := range r.Path {
+		if n > 0 {
+			path = append(path, &r.Path[i])
+		} else {
+			path = append(path, nil)
+		}
+	}
 	return json.Marshal(struct {
+		Path []*int `json:"path"`
 		fields
 		ID  *string `json:"id"`
 		Key *string `json:"key"`
-	}{fields(r), id, key})
+	}{path, fields(r), id, key})
 }
 
 func parent(t module.Task) string { return module.Text(t["parent"]) }
@@ -169,13 +194,33 @@ func (v View) children() map[string]children {
 	return out
 }
 
+func (v View) describe(key string) row {
+	l := v.Local[key]
+	r := v.Remote[key]
+	task := v.task(key)
+	item := row{ID: module.Text(l["id"]), Key: key, draft: v.draft(key), Title: module.Text(task["title"]), State: v.execution(key), Planning: module.Text(l["planning_status"]), Parent: parent(task)}
+	item.Reasons = []string{}
+	item.Status, item.StatusStartTime = r.Task["status"], r.Task["status_start_time"]
+	if item.draft && !v.published() {
+		item.Status = l["status"]
+	}
+	if task == nil {
+		item.Title = module.Text(l["title"])
+	}
+	if strings.HasPrefix(key, "project:") {
+		item.Context = true
+		item.Reasons = []string{"project metadata"}
+	}
+	return item
+}
+
 func (v View) assess(key string, parents map[string]children) row {
 	l := v.Local[key]
 	r, ok := v.Remote[key]
-	task := v.task(key)
-	item := row{ID: module.Text(l["id"]), Key: key, draft: v.draft(key), Title: module.Text(task["title"]), State: v.execution(key), Planning: module.Text(l["planning_status"]), Parent: parent(task)}
-	if task == nil {
-		item.Title = module.Text(l["title"])
+	item := v.describe(key)
+	if item.Context {
+		v.rank(&item)
+		return item
 	}
 	if reason := v.exclusion(key); reason != "" {
 		item.Context = true
@@ -319,6 +364,14 @@ func (v View) dependency(item *row, k, dep string) {
 func compare(a, b row) int {
 	if (a.Path == nil) != (b.Path == nil) {
 		return cmp.Compare(len(b.Path), len(a.Path))
+	}
+	if len(a.Path) > 0 && (a.Path[0] == 0 || b.Path[0] == 0) {
+		if a.Path[0] != b.Path[0] {
+			return cmp.Compare(b.Path[0], a.Path[0])
+		}
+		if diff := cmp.Compare(a.WorkingProject.Key, b.WorkingProject.Key); diff != 0 {
+			return diff
+		}
 	}
 	return cmp.Or(slices.Compare(a.Path, b.Path), cmp.Compare(cmp.Or(a.ID, a.Key), cmp.Or(b.ID, b.Key)))
 }

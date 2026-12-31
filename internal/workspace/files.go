@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/alekzonder/oneplan/internal/planning"
 	"github.com/alekzonder/oneplan/pkg/module"
 	"gopkg.in/yaml.v3"
 )
@@ -31,6 +32,7 @@ type Document struct {
 	original []byte
 }
 type Entry struct {
+	Group      string `json:",omitempty"`
 	Path       string
 	Base       Task
 	Local      Task
@@ -54,6 +56,7 @@ type Snapshot struct {
 	Missing map[string]string
 }
 type Workspace struct {
+	config             planning.Config
 	expanded, explicit map[string]bool
 	issues, preview    map[string]string
 	pulling, human     bool
@@ -246,6 +249,15 @@ func (w *Workspace) load() error {
 	if w.Entries == nil || w.Pending == nil {
 		return errors.New("invalid workspace state")
 	}
+	data, err := w.root.ReadFile("oneplan.yaml")
+	if err != nil {
+		return err
+	}
+	var cfg struct{ Planning planning.Config }
+	if err = yaml.Unmarshal(data, &cfg); err != nil {
+		return fmt.Errorf("invalid planning configuration in oneplan.yaml: %w", err)
+	}
+	w.config = cfg.Planning
 	return w.scan()
 }
 func (w *Workspace) Close() {

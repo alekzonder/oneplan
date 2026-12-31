@@ -189,7 +189,16 @@ func (w *Workspace) pull(c Caller, dry bool) error {
 	}
 	changed := w.changedGroups(res.Records)
 	w.markDepartures(changed, res.Records)
+	working := w.workProjects(res.Records)
 	for _, k := range keys(res.Records) {
+		if projectRecord(k) {
+			if !w.personal(k) && (working[k] || w.Docs[k] != nil) {
+				if err := w.importProject(k, res.Records[k]); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if err := w.importOne(k, res.Records[k]); err != nil {
 			return err
 		}
@@ -212,7 +221,7 @@ func (w *Workspace) pull(c Caller, dry bool) error {
 }
 func localField(f string) bool {
 	switch f {
-	case "id", "slug", "planning_status", "importance", "completed_at":
+	case "id", "slug", "planning_status", "importance", "completed_at", "as_project", "status_start_time":
 		return true
 	}
 	return false
@@ -232,7 +241,7 @@ func (w *Workspace) normalized(d *Document) Task {
 	return t
 }
 func (w *Workspace) View() planning.View {
-	v := planning.View{Missing: w.Missing, Order: w.Scale, Aliases: map[string]string{}, Local: map[string]Task{}, Remote: w.Records, Time: w.Time, Warnings: map[string]string{}, Conflicts: map[string]string{}}
+	v := planning.View{Config: w.config, Missing: w.Missing, Order: w.Scale, Aliases: map[string]string{}, Local: map[string]Task{}, Remote: w.Records, Time: w.Time, Warnings: map[string]string{}, Conflicts: map[string]string{}}
 	for k, d := range w.Docs {
 		v.Aliases[text(d.Task["id"])] = k
 		v.Local[k] = w.normalized(d)
@@ -241,7 +250,7 @@ func (w *Workspace) View() planning.View {
 			if len(e.Conflicts) > 0 {
 				v.Conflicts[k] = fmt.Sprint(keys(e.Conflicts))
 			}
-		} else if text(d.Task["key"]) != "" {
+		} else if text(d.Task["key"]) != "" && !projectRecord(k) {
 			v.Conflicts[k] = "missing base"
 		}
 	}
@@ -251,6 +260,9 @@ func (w *Workspace) View() planning.View {
 	return v
 }
 func (w *Workspace) changes(k string) Task {
+	if projectRecord(k) {
+		return nil
+	}
 	d, e := w.Docs[k], w.Entries[k]
 	out := Task{}
 	if e != nil && e.Target != nil && e.OrderIssue == "" && !equal(*e.Target, e.Base["importance"]) {
