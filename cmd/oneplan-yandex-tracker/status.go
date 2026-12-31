@@ -34,7 +34,7 @@ func (c *client) directory() statusCache {
 }
 
 func (i issue) cardType() string {
-	if i.StatusType == nil {
+	if i.StatusType == nil || (i.StatusType.Key == "" && i.StatusType.ID == nil) {
 		return ""
 	}
 	if states[i.StatusType.Key] != "" {
@@ -104,10 +104,13 @@ func (c *client) statuses(d statusCache, needed map[string]bool) error {
 			return err
 		}
 		for _, s := range batch {
-			if s.Key == "" || s.Type == "" || seen[s.Key] {
+			if s.Key == "" || seen[s.Key] {
 				return fmt.Errorf("invalid or duplicate status")
 			}
 			seen[s.Key] = true
+			if s.Type == "" {
+				continue
+			}
 			d.Types[s.Key] = s.Type
 			delete(d.Missing, s.Key)
 			delete(needed, s.Key)

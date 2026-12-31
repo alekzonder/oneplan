@@ -604,3 +604,76 @@ func TestAmbiguousPatch(t *testing.T) {
 		t.Fatal(err, res)
 	}
 }
+
+func TestPullUntypedStatuses(t *testing.T) {
+	pages := 0
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/myself":
+			fmt.Fprint(w, "{}")
+		case "/issues/_search":
+			w.Header().Set("X-Total-Pages", "1")
+			fmt.Fprint(w, `[
+   {"key":"X-1","version":1,"summary":"deploy","status":{"key":"production"},"statusType":{}},
+   {"key":"X-2","version":1,"summary":"wait","status":{"key":"onHold"},"statusType":{}},
+   {"key":"X-3","version":1,"summary":"work","status":{"key":"active"},"statusType":{"key":"new"}}
+   ]`)
+		case "/issues/X-1/links", "/issues/X-2/links", "/issues/X-3/links":
+			fmt.Fprint(w, "[]")
+		case "/statuses":
+			pages++
+			w.Header().Set("X-Total-Pages", "2")
+			w.Header().Set("X-Total-Count", "3")
+			if r.URL.Query().Get("page") == "1" {
+				fmt.Fprint(w, `[{"id":16,"key":"production"},{"key":"active","type":"done"}]`)
+			} else {
+				fmt.Fprint(w, `[{"key":"onHold","type":"paused"}]`)
+			}
+		default:
+			t.Error(r.URL)
+		}
+	})
+	for _, step := range []struct {
+		refresh bool
+		pages   int
+	}{{false, 2}, {false, 2}, {true, 4}} {
+		c.refresh = step.refresh
+		res, err := c.read(true, nil)
+		if err != nil || res.Partial || pages != step.pages {
+			t.Fatal(step, err, pages)
+		}
+		if a := res.Records["X-1"]; a.State != "unknown" || a.Task["status"] != "production" || a.CompletedAt != "" || res.Records["X-2"].State != "paused" || res.Records["X-3"].State != "open" {
+			t.Fatal(res.Records)
+		}
+		c.cache = res.Cache
+	}
+}
+
+func TestInvalidStatusRefresh(t *testing.T) {
+	for _, tc := range []struct{ name, second, total string }{
+		{"empty key", `[{"key":"","type":"new"}]`, "2"},
+		{"duplicate", `[{"key":"production","type":"done"}]`, "2"},
+		{"missing page", `[]`, "1"},
+		{"wrong total", `[{"key":"other","type":"new"}]`, "3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/myself" {
+					fmt.Fprint(w, "{}")
+					return
+				}
+				w.Header().Set("X-Total-Pages", "2")
+				w.Header().Set("X-Total-Count", tc.total)
+				if r.URL.Query().Get("page") == "1" {
+					fmt.Fprint(w, `[{"key":"production"}]`)
+					return
+				}
+				fmt.Fprint(w, tc.second)
+			})
+			c.refresh = true
+			if res, err := c.read(false, nil); err == nil || !res.Partial || res.Cache != nil {
+				t.Fatal(res, err)
+			}
+		})
+	}
+}

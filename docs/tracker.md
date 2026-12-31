@@ -80,10 +80,14 @@ keeps dependent work out of [ready](/planning). Unrecognized types
 remain unknown. Make status changes in Tracker and pull again.
 
 A recognized `statusType.key` on the issue takes precedence, followed by
-`statusType.id`. If the type is absent, Oneplan looks up the status key
+`statusType.id`. An empty `statusType: {}` also counts as absent.
+If the type is absent, Oneplan looks up the status key
 in a local cache for this API root, organization ID and organization kind.
-It reads pages of `/statuses` only until all needed keys are found.
-Known mappings have no expiry. A key missing from the complete directory
+It reads pages of `/statuses` until it finds the needed types or reaches
+the last page. Entries without a type count toward the page totals.
+If no source supplies a type, Oneplan keeps the original key and marks
+the task `unknown`. It cannot enter the ready queue or satisfy a dependency.
+Known mappings have no expiry. A type missing from the complete directory
 is checked again after 24 hours. An issue can supply a type at any time.
 
 Use `oneplan pull --refresh-cache` to rebuild the whole directory, for
