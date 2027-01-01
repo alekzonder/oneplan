@@ -429,4 +429,11 @@ func checkProjectClearing(t *testing.T, run func(...string) string) {
 	if got := run("task", "project", "list", id); strings.Count(got, "primary none, secondary []") != 2 {
 		t.Fatal(got)
 	}
+	run("pull")
+	for range 2 {
+		run("task", "project", "add", id, "42", "--secondary")
+	}
+	if got := run("task", "project", "list", id); !strings.Contains(got, "primary none, secondary [42]") {
+		t.Fatal(got)
+	}
 }

@@ -55,7 +55,7 @@ func (c *client) checkRefs(key string, refs []string) error {
 			return fmt.Errorf("invalid reference %q", k)
 		}
 		var i issue
-		if _, err := c.do("GET", "/issues/"+k, nil, &i); err != nil {
+		if err := c.getIssue(k, &i); err != nil {
 			return fmt.Errorf("%s: %w", k, err)
 		}
 		if i.Key != k || i.Version == "" {

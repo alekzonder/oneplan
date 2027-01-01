@@ -32,12 +32,20 @@ type issue struct {
 	Project    json.RawMessage
 }
 
+// Without an explicit projection Tracker can omit even an empty project.
+const issueFields = "project,summary,description,type,priority,assignee,status,statusType,statusStartTime,resolution,resolvedAt,importance,parent"
+
+func (c *client) getIssue(key string, dst *issue) error {
+	_, err := c.do("GET", "/issues/"+url.PathEscape(key)+"?fields="+issueFields, nil, dst)
+	return err
+}
+
 func (c *client) search(query string, found map[string]issue) error {
 	pages, total := 1, -1
 	seen := map[string]bool{}
 	for page := 1; page <= pages; page++ {
 		var batch []issue
-		path := fmt.Sprintf("/issues/_search?page=%d", page)
+		path := fmt.Sprintf("/issues/_search?page=%d&fields=%s", page, issueFields)
 		if size := c.params["page_size"]; size != nil {
 			path += "&perPage=" + module.Text(size)
 		}
@@ -246,7 +254,7 @@ func (c *client) record(k string, i issue, me ref, cards map[string]issue) (modu
 		return r, nil
 	}
 	if !r.Selected {
-		if _, err := c.do("GET", "/issues/"+url.PathEscape(k), nil, &i); err != nil {
+		if err := c.getIssue(k, &i); err != nil {
 			return r, err
 		}
 	}

@@ -18,6 +18,13 @@ func testClient(t *testing.T, handler http.HandlerFunc) *client {
 		if r.Header.Get("Authorization") != "OAuth secret" || r.Header.Get("X-Org-ID") != "org" {
 			t.Error("wrong credentials")
 		}
+		path := strings.TrimPrefix(r.URL.Path, "/v3")
+		if path == "/issues/_search" || r.Method == "GET" && issueKey.MatchString(strings.TrimPrefix(path, "/issues/")) {
+			const want = "project,summary,description,type,priority,assignee,status,statusType,statusStartTime,resolution,resolvedAt,importance,parent"
+			if r.URL.Query().Get("fields") != want {
+				t.Errorf("wrong issue fields on %s", r.URL)
+			}
+		}
 		handler(w, r)
 	}))
 	t.Cleanup(srv.Close)
@@ -271,9 +278,9 @@ func TestBranchExpansion(t *testing.T) {
 			fmt.Fprint(w, "[]")
 		case "/issues/_search":
 			w.Header().Set("X-Total-Pages", "1")
-			fmt.Fprint(w, `[{"key":"X-1","summary":"root","version":1,"parent":{"key":"X-8"}}]`)
+			fmt.Fprint(w, `[{"key":"X-1","summary":"root","description":"body","type":{"key":"task"},"priority":{"key":"high"},"importance":90,"project":null,"version":1,"parent":{"key":"X-8"}}]`)
 		case "/issues/X-2", "/issues/X-4", "/issues/X-7", "/issues/X-8":
-			fmt.Fprintf(w, `{"key":%q,"summary":"test","version":1}`, strings.TrimPrefix(p, "/issues/"))
+			fmt.Fprintf(w, `{"key":%q,"summary":"test","version":1,"project":{"primary":null,"secondary":[]}}`, strings.TrimPrefix(p, "/issues/"))
 		case "/issues/X-3":
 			fmt.Fprint(w, `{"key":"X-3","summary":"test","version":1,"project":{"primary":{"id":"abc","shortId":10},"secondary":[{"id":"42"},{"id":"42"}]}}`)
 		case "/projects/10", "/projects/42":
@@ -299,6 +306,15 @@ func TestBranchExpansion(t *testing.T) {
 	if !res.Records["X-1"].Selected || res.Records["X-8"].Descendant || res.Records["X-7"].Descendant || len(res.Records) != 8 {
 		t.Fatal(res)
 	}
+	root := res.Records["X-1"]
+	if root.Version != "1" || root.Task["description"] != "body" || root.Task["type"] != "task" || root.Task["priority"] != "high" || module.Text(root.Task["importance"]) != "90" || root.Task["parent"] != "X-8" {
+		t.Fatal(root)
+	}
+	for _, k := range []string{"X-1", "X-2"} {
+		if !sameProjects(res.Records[k].Task["projects"], module.ProjectRoles(0, nil)) {
+			t.Fatal(k, res.Records[k])
+		}
+	}
 	for path, n := range counts {
 		if n != 1 && path != "/issues/_search" {
 			t.Error(path, n)
@@ -316,6 +332,7 @@ func TestProjectWrite(t *testing.T) {
 		{"remove", `{"primary":{"id":"10"},"secondary":[{"id":"20"},{"id":"42"}]}`, `{"primary":{"id":"10"},"secondary":[{"id":"42"}]}`, `{"project":{"secondary":[42]}}`, false, false},
 		{"promote", `{"primary":{"id":"42"},"secondary":[{"id":"10"}]}`, `{"primary":{"id":"10"},"secondary":[{"id":"42"}]}`, `{"project":{"primary":10,"secondary":[42]}}`, false, false},
 		{"cascade", "null", `{"primary":{"id":"10"}}`, "", true, true},
+		{"empty roles", `{"primary":null,"secondary":[]}`, `{"primary":null,"secondary":[{"id":"42"}]}`, `{"project":{"secondary":[42]}}`, false, false},
 		{"first secondary", "null", `{"primary":null,"secondary":[{"id":"42"}]}`, `{"project":{"secondary":[42]}}`, false, false},
 		{"no primary", `{"primary":null,"secondary":[{"id":"20"}]}`, `{"primary":null,"secondary":[{"id":"42"}]}`, `{"project":{"secondary":[42]}}`, true, false},
 		{"last secondary", `{"primary":null,"secondary":[{"id":"20"}]}`, "null", `{"project":{"secondary":[]}}`, false, false},
@@ -332,7 +349,7 @@ func TestProjectWrite(t *testing.T) {
 				switch r.Method + " " + r.URL.Path {
 				case "GET /v3/issues/X-1":
 					project := ""
-					if current != "" {
+					if current != "" && r.URL.Query().Has("fields") {
 						project = `,"project":` + current
 					}
 					fmt.Fprintf(w, `{"key":"X-1","version":%d,"summary":"test"%s}`, 1+writes, project)
