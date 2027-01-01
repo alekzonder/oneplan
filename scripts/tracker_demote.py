@@ -43,9 +43,12 @@ def check_links(request, key):
     if not isinstance(links, list):
         raise ProbeError("missing links")
     for link in links:
-        if not link["type"]["id"] or not link["object"]["key"] or link["direction"] not in ("inward", "outward"):
+        kind, other = link["type"]["id"], link["object"]["key"]
+        if not all(isinstance(v, str) and v.strip() for v in (kind, other)):
+            raise ProbeError("invalid link type or issue key")
+        if link["direction"] not in ("inward", "outward"):
             raise ProbeError("incomplete link")
-        if link["type"]["id"] == "subtask" and link["direction"] == "outward":
+        if kind.strip() == "subtask" and link["direction"] == "outward":
             raise ProbeError("issue has children")
 
 

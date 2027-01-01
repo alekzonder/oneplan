@@ -75,7 +75,10 @@ class ProbeTest(unittest.TestCase):
     def test_refuse(self):
         digest = self.preview()
         self.probe("--apply", digest, ok=False, queue="OTHER")
-        for self.links in (None, [{}], [{"type": {"id": "subtask"}, "direction": "outward",
+        for self.links in (None, [{}], [{"type": {"id": ["subtask"]}, "direction": "outward",
+                                         "object": {"key": "TEST-2"}}],
+                           [{"type": {"id": "subtask"}, "direction": "inward",
+                             "object": {"key": 12}}], [{"type": {"id": "subtask"}, "direction": "outward",
                                          "object": {"key": "TEST-2"}}]):
             self.probe("--apply", digest, ok=False)
         self.links = []
