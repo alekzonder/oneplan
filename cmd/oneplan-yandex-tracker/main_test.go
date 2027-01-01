@@ -307,8 +307,13 @@ func TestBranchExpansion(t *testing.T) {
 		t.Fatal(res)
 	}
 	root := res.Records["X-1"]
-	if root.Version != "1" || root.Task["description"] != "body" || root.Task["type"] != "task" || root.Task["priority"] != "high" || module.Text(root.Task["importance"]) != "90" || root.Task["parent"] != "X-8" {
+	if root.Version != "1" {
 		t.Fatal(root)
+	}
+	for field, want := range map[string]string{"description": "body", "type": "task", "priority": "high", "importance": "90", "parent": "X-8"} {
+		if module.Text(root.Task[field]) != want {
+			t.Errorf("%s: got %v, want %s", field, root.Task[field], want)
+		}
 	}
 	for _, k := range []string{"X-1", "X-2"} {
 		if !sameProjects(res.Records[k].Task["projects"], module.ProjectRoles(0, nil)) {
