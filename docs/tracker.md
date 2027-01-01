@@ -51,6 +51,14 @@ select roots and all of their descendants. The optional `queue` supplies the des
 
 ## What the module reads
 
+Every issue query page and individual issue read requests the same fields,
+including before and after membership edits. This lets Tracker return
+explicitly empty membership while retaining the other issue data.
+
+```text
+fields=project,summary,description,type,priority,assignee,status,statusType,statusStartTime,resolution,resolvedAt,importance,parent
+```
+
 The module combines query results
 by key. It checks page counts and uses `page_size` for the number of tasks per page. Split
 queries returning 10,000 or more tasks into smaller queries. A missing
@@ -153,6 +161,44 @@ even if the remote roles already match your edit.
 can include children. The API does not guarantee that a primary change
 leaves children alone, so Oneplan blocks that change on any parent,
 even with `--tree`. Secondary changes leave the primary field out.
+
+## Test primary demotion on a disposable ticket
+
+The standalone Python 3 script in the source repository checks one
+deployment. It never enables demotion in Oneplan. Use a disposable
+ticket without children and test projects. A successful test **changes
+the ticket** and leaves it in the new projects. There is no automatic undo.
+
+Set `TRACKER_API_URL` to your trusted HTTPS test API root ending in `/v3`,
+`TRACKER_TOKEN` to the OAuth token and `TRACKER_ORG_ID` to your organization.
+Set `TRACKER_CLOUD=true` for a Cloud organization. The script reads these
+environment variables directly and ignores workspace files.
+
+From the repository root, preview the request with the queue key, ticket
+key and current primary project number. This command only reads data.
+
+```sh
+python3 scripts/tracker_demote.py --queue TEST TEST-1 30
+```
+
+With secondary projects 10 and 20 the local test server received this body.
+
+```json
+{"project": {"primary": null, "secondary": [10, 20, 30]}}
+```
+
+Check the API address, ticket and complete set of projects. To apply,
+repeat the command with the printed `--apply DIGEST` argument. The script
+checks the target, version, roles and child links again. It sends at most
+one versioned PATCH and reads both roles back. The test server confirmed
+
+```text
+verified primary=null secondary=[10, 20, 30]
+```
+
+If confirmation fails, inspect the ticket in Tracker before taking any
+further action. A timeout can occur after Tracker has accepted a change.
+A successful test on one server does not establish support elsewhere.
 
 ## Unavailable records
 
