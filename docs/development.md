@@ -4,7 +4,7 @@ title: Development
 
 ## Build and test
 
-Install Go 1.26.5, Make, a C compiler for the race detector, Node.js 22
+Install Go 1.26.5, Make, a C compiler for the race detector, Python 3.9+, Node.js 22
 and npm. The first run downloads pinned tools and dependencies.
 
 ```sh

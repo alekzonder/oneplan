@@ -22,6 +22,7 @@ build: ## Build oneplan and bundled modules into dist/
 
 test: ## Run tests with the race detector
 	CGO_ENABLED=1 go test -race ./...
+	python3 -B -m unittest discover -s scripts -p test_tracker_demote.py
 
 fmt: ## Format the code
 	gofmt -w .
