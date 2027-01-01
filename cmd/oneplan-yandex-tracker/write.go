@@ -154,23 +154,43 @@ func (c *client) write(r module.Request, push bool) (res module.Response, err er
 		return res, nil
 	}
 	var saved ref
-	if _, err = c.do(method, path, body, &saved); err != nil {
-		res.Rejected = body["project"] != nil && rejectedProject(err)
+	_, err = c.do(method, path, body, &saved)
+	if body["project"] != nil {
+		return c.confirmProjectWrite(r, key, saved.Key, len(body) == 1, err)
+	}
+	if err != nil {
 		return res, err
 	}
 	if !issueKey.MatchString(saved.Key) || !r.Create && saved.Key != key {
 		return res, fmt.Errorf("unconfirmed issue key")
 	}
-	if _, changed := body["project"]; changed {
-		current, err := c.membership(key)
-		if err != nil {
-			return res, fmt.Errorf("verify projects: %w", err)
-		}
-		if !sameProjects(current.Task["projects"], r.Changes["projects"]) {
-			return res, fmt.Errorf("unconfirmed project membership")
-		}
-	}
 	res.Key = saved.Key
+	return res, nil
+}
+
+// A lost PATCH response can be recovered by key only for a project-only edit.
+func (c *client) confirmProjectWrite(r module.Request, key, saved string, onlyProjects bool, writeErr error) (module.Response, error) {
+	var res module.Response
+	if code, ok := errors.AsType[apiError](writeErr); ok && code < 500 {
+		res.Rejected = rejectedProject(writeErr)
+		return res, writeErr
+	}
+	current, err := c.membership(key)
+	if err != nil {
+		return res, fmt.Errorf("verify projects: %w", err)
+	}
+	if saved != "" && saved != key {
+		return res, fmt.Errorf("unconfirmed issue key")
+	}
+	before, _ := strconv.Atoi(r.Version)
+	after, err := strconv.Atoi(current.Version)
+	if err != nil || after <= before || !sameProjects(current.Task["projects"], r.Changes["projects"]) {
+		return res, errors.Join(writeErr, fmt.Errorf("unconfirmed project membership or version"))
+	}
+	if !onlyProjects && (writeErr != nil || saved == "") {
+		return res, errors.Join(writeErr, fmt.Errorf("projects verified but other changes unconfirmed"))
+	}
+	res.Key = key
 	return res, nil
 }
 
@@ -280,13 +300,20 @@ func (c *client) projectChange(r module.Request, key string, roles any, body mod
 		patch["secondary"] = secondary
 	}
 	if primary != previous {
-		if primary == 0 {
-			return fmt.Errorf("%w: Tracker cannot safely clear or demote the primary project", module.ErrRejected)
-		}
 		if len(current.Children) > 0 {
 			return fmt.Errorf("%w: changing primary project may also change child issues", module.ErrRejected)
 		}
-		patch["primary"] = primary
+		if primary == 0 {
+			if c.params["cloud"] == true {
+				return fmt.Errorf("%w: primary demotion is unverified for cloud organizations", module.ErrRejected)
+			}
+			if !sameProjects(roles, module.ProjectRoles(0, append(others, previous))) {
+				return fmt.Errorf("%w: can only move the primary project to secondary while preserving all other memberships", module.ErrRejected)
+			}
+			patch["primary"] = nil
+		} else {
+			patch["primary"] = primary
+		}
 	}
 	body["project"] = patch
 	return nil

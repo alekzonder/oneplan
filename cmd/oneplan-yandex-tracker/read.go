@@ -300,11 +300,14 @@ func (c *client) links(k string, r *module.Record) error {
 		Direction string
 		Object    ref
 	}
-	if _, err := c.do("GET", "/issues/"+url.PathEscape(k)+"/links", nil, &links); err != nil {
+	h, err := c.do("GET", "/issues/"+url.PathEscape(k)+"/links", nil, &links)
+	if err != nil {
 		return err
 	}
-	if links == nil {
-		return fmt.Errorf("missing links")
+	pages, count := h.Get("X-Total-Pages"), h.Get("X-Total-Count")
+	singlePage := pages == "" || pages == "1" || pages == "0" && len(links) == 0
+	if links == nil || !singlePage || count != "" && count != strconv.Itoa(len(links)) {
+		return fmt.Errorf("missing or incomplete links")
 	}
 	deps := []string{}
 	r.Links = map[string]string{}
