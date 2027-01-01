@@ -96,9 +96,10 @@ project number. Review `oneplan diff --tree SHOP-42`. Configuring
 `planning.personal_project` alone never changes membership.
 
 For a single issue without children, `oneplan task project demote SHOP-42 10`
-proposes moving the primary into the secondary set in one operation.
-The Tracker module rejects this proposal before writing because atomic
-removal of the primary is unverified. The local edit remains pending.
+moves project 10 from primary to secondary in the local plan. Inspect
+`oneplan diff SHOP-42` and use `oneplan push SHOP-42` to send the change.
+Tracker v3 receives both roles in one versioned request. Keep all existing
+secondary projects unchanged. See [Tracker limits](/tracker).
 
 Review the local changes and use `push` or confirm a sync to share them.
 The published queue uses confirmed roles until the server accepts the edit.

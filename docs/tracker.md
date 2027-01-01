@@ -152,10 +152,23 @@ roles with a secondary array or an explicit `project: null`.
 
 You can add, replace or remove secondary projects while the primary
 stays unchanged, even if the issue has no primary. Removing the last
-secondary sends an empty list. Oneplan refuses to clear or demote an
-existing primary because Tracker's handling of that change is unverified.
-The edits stay pending locally. After a version conflict, pull again
-even if the remote roles already match your edit.
+secondary sends an empty list. To move the primary into the secondary
+set, use `oneplan task project demote SHOP-42 10` with the current primary
+number. The issue must have no children. With `cloud: true` this move
+remains disabled because support is unverified.
+
+Oneplan sends one versioned PATCH with `primary: null` and the complete
+secondary list including the previous primary. Clearing the primary alone,
+dropping another membership or adding an unrelated project in the same
+move is blocked. The resulting set may contain up to 39 projects.
+
+Oneplan confirms project edits by reading the ticket directly by key.
+It requires both expected roles and a higher version. A project query
+can omit secondary members even after a successful move. Use
+`oneplan task project list SHOP-42` to inspect the saved roles.
+If a PATCH response is lost, Oneplan reads the ticket before reporting
+the outcome and never repeats the PATCH automatically. For a conflict
+or an unconfirmed change, pull again before retrying.
 
 [Tracker project moves](https://yandex.ru/support/tracker/ru/manager/create-project.html)
 can include children. The API does not guarantee that a primary change

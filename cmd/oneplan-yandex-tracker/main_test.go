@@ -15,7 +15,7 @@ import (
 func testClient(t *testing.T, handler http.HandlerFunc) *client {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "OAuth secret" || r.Header.Get("X-Org-ID") != "org" {
+		if r.Header.Get("Authorization") != "OAuth secret" || r.Header.Get("X-Org-ID") != "org" && r.Header.Get("X-Cloud-Org-ID") != "org" {
 			t.Error("wrong credentials")
 		}
 		path := strings.TrimPrefix(r.URL.Path, "/v3")
@@ -341,7 +341,12 @@ func TestProjectWrite(t *testing.T) {
 		{"first secondary", "null", `{"primary":null,"secondary":[{"id":"42"}]}`, `{"project":{"secondary":[42]}}`, false, false},
 		{"no primary", `{"primary":null,"secondary":[{"id":"20"}]}`, `{"primary":null,"secondary":[{"id":"42"}]}`, `{"project":{"secondary":[42]}}`, true, false},
 		{"last secondary", `{"primary":null,"secondary":[{"id":"20"}]}`, "null", `{"project":{"secondary":[]}}`, false, false},
-		{"demote", `{"primary":{"id":"10"},"secondary":[]}`, `{"primary":null,"secondary":[{"id":"10"}]}`, "", false, true},
+		{"demote", `{"primary":{"id":"10"},"secondary":[]}`, `{"primary":null,"secondary":[{"id":"10"}]}`, `{"project":{"primary":null,"secondary":[10]}}`, false, false},
+		{"demote preserves others", `{"primary":{"id":"20"},"secondary":[{"id":30},{"id":10}]}`, `{"primary":null,"secondary":[{"id":30},{"id":10},{"id":"20"}]}`, `{"project":{"primary":null,"secondary":[10,20,30]}}`, false, false},
+		{"cloud demote", `{"primary":{"id":"10"},"secondary":[]}`, `{"primary":null,"secondary":[{"id":"10"}]}`, "", false, true},
+		{"demote parent", `{"primary":{"id":"10"},"secondary":[]}`, `{"primary":null,"secondary":[{"id":"10"}]}`, "", true, true},
+		{"demote loses other", `{"primary":{"id":"10"},"secondary":[{"id":20}]}`, `{"primary":null,"secondary":[{"id":"10"}]}`, "", false, true},
+		{"demote adds unrelated", `{"primary":{"id":"10"},"secondary":[]}`, `{"primary":null,"secondary":[{"id":"10"},{"id":"20"}]}`, "", false, true},
 		{"clear primary", `{"primary":{"id":"10"},"secondary":[{"id":"20"}]}`, `{"primary":null,"secondary":[{"id":"20"}]}`, "", false, true},
 		{"clear all", `{"primary":{"id":"10"},"secondary":[]}`, "null", "", false, true},
 		{"incomplete", `{"primary":null}`, `{"primary":null,"secondary":[{"id":"20"}]}`, "", false, true},
@@ -382,6 +387,7 @@ func TestProjectWrite(t *testing.T) {
 				}
 			})
 			c.base += "/v3"
+			c.params["cloud"] = tc.name == "cloud demote"
 			before := module.ProjectRoles(0, nil)
 			if tc.initial != "" {
 				before, _ = readProjects([]byte(tc.initial))
@@ -781,5 +787,91 @@ func TestProjectFailure(t *testing.T) {
 	req := module.Request{Task: module.Task{"key": "project:4"}, Version: "1", Changes: module.Task{"importance": 20}}
 	if _, err := c.write(req, true); err == nil {
 		t.Error("accepted a project importance write")
+	}
+}
+
+func TestDemoteConfirmation(t *testing.T) {
+	for _, tc := range []struct {
+		name, reply string
+		version     int
+		fail        bool
+	}{
+		{"confirmed", `{"key":"TEST-38"}`, 14, false},
+		{"empty response", "", 14, false},
+		{"missing key", `{}`, 14, false},
+		{"lost response", "disconnect", 14, false},
+		{"unchanged version", `{"key":"TEST-38"}`, 13, true},
+		{"older version", `{"key":"TEST-38"}`, 9, true},
+		{"lost and unconfirmed", "disconnect", 13, true},
+		{"wrong key", `{"key":"TEST-39"}`, 14, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writes, reads := 0, 0
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET /v3/issues/TEST-38":
+					reads++
+					if writes == 0 {
+						fmt.Fprint(w, `{"key":"TEST-38","summary":"test","version":13,"project":{"primary":{"id":"570766"},"secondary":[]}}`)
+					} else {
+						fmt.Fprintf(w, `{"key":"TEST-38","summary":"test","version":%d,"project":{"primary":null,"secondary":[{"id":"570766"}]}}`, tc.version)
+					}
+				case "GET /v3/issues/TEST-38/links":
+					fmt.Fprint(w, "[]")
+				case "PATCH /v3/issues/TEST-38":
+					writes++
+					var raw json.RawMessage
+					if json.NewDecoder(r.Body).Decode(&raw) != nil || string(raw) != `{"project":{"primary":null,"secondary":[570766]}}` || r.URL.RawQuery != "version=13" {
+						t.Error(r.URL, string(raw))
+					}
+					if tc.reply == "disconnect" {
+						panic(http.ErrAbortHandler)
+					}
+					fmt.Fprint(w, tc.reply)
+				default:
+					t.Error(r.URL)
+				}
+			})
+			c.base += "/v3"
+			req := module.Request{Task: module.Task{"key": "TEST-38"}, Version: "13", Before: module.Task{"projects": module.ProjectRoles(570766, nil)}, Changes: module.Task{"projects": module.ProjectRoles(0, []int{570766})}}
+			res, err := c.write(req, true)
+			if (err != nil) != tc.fail || writes != 1 || reads != 2 || res.Rejected || !tc.fail && res.Key != "TEST-38" {
+				t.Fatal(res, err, writes, reads)
+			}
+		})
+	}
+}
+
+func TestDemoteLimit(t *testing.T) {
+	c := testClient(t, func(_ http.ResponseWriter, r *http.Request) { t.Error("unexpected request", r.URL) })
+	c.base += "/v3"
+	ids := make([]int, 40)
+	for i := range ids {
+		ids[i] = i + 1
+	}
+	req := module.Request{Task: module.Task{"key": "TEST-1"}, Version: "1", Before: module.Task{"projects": module.ProjectRoles(40, ids[:39])}, Changes: module.Task{"projects": module.ProjectRoles(0, ids)}}
+	if res, err := c.write(req, true); err == nil || !res.Rejected || !strings.Contains(err.Error(), "39") {
+		t.Fatal(res, err)
+	}
+}
+
+func TestDemotePartialLinks(t *testing.T) {
+	for name, value := range map[string]string{"X-Total-Pages": "2", "X-Total-Count": "1"} {
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method + " " + r.URL.Path {
+			case "GET /v3/issues/X-1":
+				fmt.Fprint(w, `{"key":"X-1","version":1,"summary":"test","project":{"primary":{"id":10},"secondary":[]}}`)
+			case "GET /v3/issues/X-1/links":
+				w.Header().Set(name, value)
+				fmt.Fprint(w, "[]")
+			default:
+				t.Error(r.Method, r.URL)
+			}
+		})
+		c.base += "/v3"
+		req := module.Request{Task: module.Task{"key": "X-1"}, Version: "1", Before: module.Task{"projects": module.ProjectRoles(10, nil)}, Changes: module.Task{"projects": module.ProjectRoles(0, []int{10})}}
+		if _, err := c.write(req, false); err == nil {
+			t.Errorf("accepted incomplete links with %s", name)
+		}
 	}
 }
