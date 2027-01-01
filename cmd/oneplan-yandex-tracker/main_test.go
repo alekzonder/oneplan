@@ -732,8 +732,14 @@ func TestProjectStatus(t *testing.T) {
 }
 
 func TestSecondaryReadback(t *testing.T) {
-	for _, after := range []string{`{"primary":{"id":3},"secondary":[{"id":5}]}`, `{"secondary":[{"id":5}]}`, `null`} {
+	for _, after := range []string{`{"primary":{"id":3},"secondary":[{"id":5}]}`, `{"secondary":[{"id":5}]}`, `null`, `{"primary":null}`} {
 		project := "null"
+		before, want := module.ProjectRoles(0, nil), module.ProjectRoles(0, []int{5})
+		if after == `{"primary":null}` {
+			project = `{"primary":null,"secondary":[{"id":5}]}`
+			before, want = want, before
+		}
+		writes := 0
 		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 			switch r.Method + " " + r.URL.Path {
 			case "GET /v3/issues/X-1":
@@ -741,6 +747,7 @@ func TestSecondaryReadback(t *testing.T) {
 			case "GET /v3/issues/X-1/links":
 				fmt.Fprint(w, "[]")
 			case "PATCH /v3/issues/X-1":
+				writes++
 				project = after
 				fmt.Fprint(w, `{"key":"X-1"}`)
 			default:
@@ -748,8 +755,8 @@ func TestSecondaryReadback(t *testing.T) {
 			}
 		})
 		c.base += "/v3"
-		req := module.Request{Task: module.Task{"key": "X-1"}, Version: "1", Before: module.Task{"projects": module.ProjectRoles(0, nil)}, Changes: module.Task{"projects": module.ProjectRoles(0, []int{5})}}
-		if res, err := c.write(req, true); err == nil || res.Rejected || !strings.Contains(err.Error(), "project") {
+		req := module.Request{Task: module.Task{"key": "X-1"}, Version: "1", Before: module.Task{"projects": before}, Changes: module.Task{"projects": want}}
+		if res, err := c.write(req, true); writes != 1 || err == nil || res.Rejected || !strings.Contains(err.Error(), "project") {
 			t.Error(after, res, err)
 		}
 	}
