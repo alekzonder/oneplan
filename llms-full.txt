@@ -50,7 +50,7 @@ Source: https://alekzonder.github.io/oneplan/development
 
 ## Build and test
 
-Install Go 1.26.5, Make, a C compiler for the race detector, Node.js 22
+Install Go 1.26.5, Make, a C compiler for the race detector, Python 3.9+, Node.js 22
 and npm. The first run downloads pinned tools and dependencies.
 
 ```sh
@@ -702,9 +702,10 @@ project number. Review `oneplan diff --tree SHOP-42`. Configuring
 `planning.personal_project` alone never changes membership.
 
 For a single issue without children, `oneplan task project demote SHOP-42 10`
-proposes moving the primary into the secondary set in one operation.
-The Tracker module rejects this proposal before writing because atomic
-removal of the primary is unverified. The local edit remains pending.
+moves project 10 from primary to secondary in the local plan. Inspect
+`oneplan diff SHOP-42` and use `oneplan push SHOP-42` to send the change.
+Tracker v3 receives both roles in one versioned request. Keep all existing
+secondary projects unchanged. See [Tracker limits](/tracker).
 
 Review the local changes and use `push` or confirm a sync to share them.
 The published queue uses confirmed roles until the server accepts the edit.
@@ -862,6 +863,14 @@ select roots and all of their descendants. The optional `queue` supplies the des
 
 ## What the module reads
 
+Every issue query page and individual issue read requests the same fields,
+including before and after membership edits. This lets Tracker return
+explicitly empty membership while retaining the other issue data.
+
+```text
+fields=project,summary,description,type,priority,assignee,status,statusType,statusStartTime,resolution,resolvedAt,importance,parent
+```
+
 The module combines query results
 by key. It checks page counts and uses `page_size` for the number of tasks per page. Split
 queries returning 10,000 or more tasks into smaller queries. A missing
@@ -955,15 +964,66 @@ roles with a secondary array or an explicit `project: null`.
 
 You can add, replace or remove secondary projects while the primary
 stays unchanged, even if the issue has no primary. Removing the last
-secondary sends an empty list. Oneplan refuses to clear or demote an
-existing primary because Tracker's handling of that change is unverified.
-The edits stay pending locally. After a version conflict, pull again
-even if the remote roles already match your edit.
+secondary sends an empty list. To move the primary into the secondary
+set, use `oneplan task project demote SHOP-42 10` with the current primary
+number. The issue must have no children. With `cloud: true` this move
+remains disabled because support is unverified.
+
+Oneplan sends one versioned PATCH with `primary: null` and the complete
+secondary list including the previous primary. Clearing the primary alone,
+dropping another membership or adding an unrelated project in the same
+move is blocked. The resulting set may contain up to 39 projects.
+
+Oneplan confirms project edits by reading the ticket directly by key.
+It requires both expected roles and a higher version. A project query
+can omit secondary members even after a successful move. Use
+`oneplan task project list SHOP-42` to inspect the saved roles.
+If a PATCH response is lost, Oneplan reads the ticket before reporting
+the outcome and never repeats the PATCH automatically. For a conflict
+or an unconfirmed change, pull again before retrying.
 
 [Tracker project moves](https://yandex.ru/support/tracker/ru/manager/create-project.html)
 can include children. The API does not guarantee that a primary change
 leaves children alone, so Oneplan blocks that change on any parent,
 even with `--tree`. Secondary changes leave the primary field out.
+
+## Test primary demotion on a disposable ticket
+
+The standalone Python 3 script in the source repository checks one
+deployment. It never enables demotion in Oneplan. Use a disposable
+ticket without children and test projects. A successful test **changes
+the ticket** and leaves it in the new projects. There is no automatic undo.
+
+Set `TRACKER_API_URL` to your trusted HTTPS test API root ending in `/v3`,
+`TRACKER_TOKEN` to the OAuth token and `TRACKER_ORG_ID` to your organization.
+Set `TRACKER_CLOUD=true` for a Cloud organization. The script reads these
+environment variables directly and ignores workspace files.
+
+From the repository root, preview the request with the queue key, ticket
+key and current primary project number. This command only reads data.
+
+```sh
+python3 scripts/tracker_demote.py --queue TEST TEST-1 30
+```
+
+With secondary projects 10 and 20 the local test server received this body.
+
+```json
+{"project": {"primary": null, "secondary": [10, 20, 30]}}
+```
+
+Check the API address, ticket and complete set of projects. To apply,
+repeat the command with the printed `--apply DIGEST` argument. The script
+checks the target, version, roles and child links again. It sends at most
+one versioned PATCH and reads both roles back. The test server confirmed
+
+```text
+verified primary=null secondary=[10, 20, 30]
+```
+
+If confirmation fails, inspect the ticket in Tracker before taking any
+further action. A timeout can occur after Tracker has accepted a change.
+A successful test on one server does not establish support elsewhere.
 
 ## Unavailable records
 

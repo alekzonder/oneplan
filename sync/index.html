@@ -72,9 +72,10 @@ publish the proposed roles. Repeating an edit is harmless. Drafts are skipped.</
 project number. Review <code>oneplan diff --tree SHOP-42</code>. Configuring
 <code>planning.personal_project</code> alone never changes membership.</p>
 <p>For a single issue without children, <code>oneplan task project demote SHOP-42 10</code>
-proposes moving the primary into the secondary set in one operation.
-The Tracker module rejects this proposal before writing because atomic
-removal of the primary is unverified. The local edit remains pending.</p>
+moves project 10 from primary to secondary in the local plan. Inspect
+<code>oneplan diff SHOP-42</code> and use <code>oneplan push SHOP-42</code> to send the change.
+Tracker v3 receives both roles in one versioned request. Keep all existing
+secondary projects unchanged. See <a href="/oneplan/tracker">Tracker limits</a>.</p>
 <p>Review the local changes and use <code>push</code> or confirm a sync to share them.
 The published queue uses confirmed roles until the server accepts the edit.
 Definitively rejected project edits stay pending and independent jobs can
