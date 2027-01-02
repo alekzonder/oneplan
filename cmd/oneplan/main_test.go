@@ -437,3 +437,36 @@ func checkProjectClearing(t *testing.T, run func(...string) string) {
 		t.Fatal(got)
 	}
 }
+
+func TestGuide(t *testing.T) {
+	source, err := os.ReadFile("../../skills/oneplan/SKILL.md")
+	dir := t.TempDir()
+	t.Chdir(dir)
+	var out bytes.Buffer
+	run := func(args ...string) error {
+		out.Reset()
+		cmd := root()
+		cmd.SetOut(&out)
+		cmd.SetArgs(args)
+		return cmd.Execute()
+	}
+	if e := run("guide"); e != nil {
+		t.Fatal(e)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, ok := bytes.Cut(source, []byte("\n---\n\n"))
+	if !ok || len(body) == 0 || !bytes.Equal(out.Bytes(), body) {
+		t.Fatal("guide differs from skill body")
+	}
+	if err := run("guide", "extra"); err == nil {
+		t.Fatal("unexpected argument accepted")
+	}
+	if err := run("--help"); err != nil || !strings.Contains(out.String(), "  guide ") {
+		t.Fatal(err, out.String())
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatal(files, err)
+	}
+}
