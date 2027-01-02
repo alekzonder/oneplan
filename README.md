@@ -71,6 +71,11 @@ Use the short ID from `oneplan list` with `oneplan show <id>`,
 `oneplan start <id>` and `oneplan done <id>`. Reopen with
 `oneplan reopen <id>`. A draft stays local until you publish it.
 
+Run `oneplan guide` for an offline walkthrough, even before `oneplan init`.
+The [OnePlan skill](skills/oneplan/SKILL.md) contains the same guide for
+agents. To use it with Codex, copy the `skills/oneplan` directory into
+`~/.codex/skills/` and invoke `$oneplan`.
+
 ## Connect Tracker
 
 Set `TRACKER_API_URL` to the trusted Tracker API root including the version
