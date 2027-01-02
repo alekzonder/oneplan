@@ -2,6 +2,14 @@
 title: Workspace and recovery
 ---
 
+## Read the built-in guide
+
+Run `oneplan guide` from any directory for a Markdown walkthrough of
+local planning, task dependencies and synchronization. It works offline
+without a workspace or module. The CLI embeds the body of the
+[OnePlan skill](https://github.com/alekzonder/oneplan/blob/main/skills/oneplan/SKILL.md)
+at build time, so the guide matches your installed version.
+
 ## Start a plan
 
 Run `oneplan init` in a new empty directory. Version 0.4.0 has no
